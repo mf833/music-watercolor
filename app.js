@@ -1,5 +1,6 @@
 // MIDI Watercolor — turns a MIDI song into a live watercolor painting.
 // Libraries (loaded in index.html): Tone (audio + timing), Midi (MIDI file parser).
+// fluid.js (also loaded in index.html) is the GPU water + watercolor renderer.
 
 // ---------------------------------------------------------------------------
 // 1. SETTINGS — tweak these to change the look.
@@ -15,20 +16,21 @@ const COLOR_CONFIG = {
     lowOctave: 1,        // octave that gets `min` (C1 = MIDI 24)
     highOctave: 7,       // octave that gets `max` (C7 = MIDI 96)
   },
-  fadeSeconds: 4,        // how long a stroke takes to fade away after its note ends
-  overlapCap: 0.15,      // 0 = off. Paint mode: nothing gets darker than this (0..1 of black→white).
+  fadeSeconds: 4,        // roughly how long pigment takes to fade away after it's put down
+  overlapCap: 0.12,      // 0 = off. Paint mode: nothing gets darker than this (0..1 of black→white).
                          //          Light mode: nothing gets brighter than 1 - this.
 };
 
-const BRUSH_CONFIG = {
-  pixelsPerSecond: 500,  // stroke length per second of note duration
-  minLength: 70,         // shortest stroke (px), for very short notes
-  maxLength: 700,        // longest stroke (px), for long held notes
-  minWidth: 6,           // stroke width (px) at velocity 0
-  maxWidth: 38,          // stroke width (px) at velocity 1
-  pigment: 0.6,          // overall paint strength (opacity) at velocity 1
-  wobble: 0.25,          // how wavy the path is (fraction of stroke width)
-  dryness: 0.12,         // chance of a gap in a bristle (dry-brush texture)
+const PAINT_CONFIG = {
+  splatSize: 0.04,       // size of a loud note's splat, as a fraction of the canvas height
+  pigment: 1.0,          // how much pigment a loud note puts down
+  push: 120,             // how hard a loud note pushes the water (makes the paint flow)
+  swirl: 25,             // how strongly the water curls into eddies (0 = no extra swirl)
+  edgeDarkness: 1.0,     // how much pigment pools darker at the rim of each shape
+  granulation: 0.35,     // speckled texture inside the paint (0 = smooth)
+  paperTexture: 0.6,     // how visible the paper grain is
+  strength: 1.6,         // overall paint strength on screen
+  waterDrag: 0.6,        // how quickly the water's motion settles (higher = calmer)
 };
 
 // MIDI note number (0–127) + velocity (0–1)  ->  { h, s, l }
@@ -48,30 +50,47 @@ function hsla({ h, s, l }, alpha) {
   return `hsla(${h}, ${s}%, ${l}%, ${alpha})`;
 }
 
+// { h, s, l } -> [r, g, b], each 0..1 (the GPU wants numbers, not CSS strings).
+function hslToRgb({ h, s, l }) {
+  s /= 100; l /= 100;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => {
+    const k = (n + h / 30) % 12;
+    return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+  };
+  return [f(0), f(8), f(4)];
+}
+
 function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
 
 // Tiny self-check of the mapping (open the browser console to see failures).
 console.assert(noteColor(60).h === 0 && noteColor(69).h === 270, 'pitch class -> hue');
 console.assert(noteColor(36).l < noteColor(84).l, 'higher octave -> lighter');
 console.assert(noteColor(60, 0.2).s < noteColor(60, 1).s, 'quieter -> less saturated');
+console.assert(hslToRgb({ h: 240, s: 100, l: 50 }).join() === '0,0,1', 'hsl -> rgb');
 
 // ---------------------------------------------------------------------------
 // 2. PAGE ELEMENTS + APP STATE
 // ---------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
 const canvas = $('paint');
-const ctx = canvas.getContext('2d');
 const playBtn = $('play');
 const playhead = $('playhead');
 
 const MODES = {
-  paint: { blend: 'multiply', background: '#f7f3ea', cap: 'lighten' },  // pigment on paper
-  light: { blend: 'lighter',  background: '#0b0b12', cap: 'darken' },   // light on black
+  paint: { paintMode: 1, paper: [0.97, 0.95, 0.91] },  // pigment on paper
+  light: { paintMode: 0, paper: [0.04, 0.04, 0.07] },  // light on black
 };
 let mode = 'paint';
 
 let song = null;   // { duration, tracks: [{ name, isDrum, notes, mute, solo, synth, part }] }
-let strokes = [];  // brush strokes currently visible (drawing or fading)
+
+let fluid = null;
+try {
+  fluid = createFluid(canvas);
+} catch (err) {
+  console.error(err);
+}
 
 // The song time (seconds) you are hearing right now. Tone schedules audio a
 // little ahead, so we ask for the time at the audio clock, not Transport.seconds.
@@ -80,144 +99,82 @@ function songTime() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. BRUSH STROKES
+// 3. NOTES -> SPLATS OF PIGMENT IN WATER
 // ---------------------------------------------------------------------------
-// Each note becomes one stroke. We build its shape once (makeStroke), then
-// redraw every visible stroke every frame (drawStroke). This lets a stroke
-// grow while its note sounds and fade out afterwards.
+let held = [];     // notes that are sounding (or about to): each keeps feeding pigment
+let recent = [];   // where recent splats landed: { x, y, time } — used to spread new ones out
 
-// Roughly bell-shaped random number around 0 (about -1..1).
-function randn() {
-  return (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+// Pick a spot far from recent splats so shapes rarely overlap and colours stay clean.
+// Best-candidate sampling: try 20 random spots, keep the one farthest from its nearest neighbour.
+function pickSpot(now) {
+  recent = recent.filter((r) => now - r.time < COLOR_CONFIG.fadeSeconds && r.time <= now);
+  const aspect = canvas.width / canvas.height;
+  let best = null, bestDistance = -1;
+  for (let i = 0; i < 20; i++) {
+    const x = 0.08 + Math.random() * 0.84, y = 0.1 + Math.random() * 0.8;
+    let distance = Infinity;
+    for (const r of recent) distance = Math.min(distance, Math.hypot((x - r.x) * aspect, y - r.y));
+    if (distance > bestDistance) { best = { x, y }; bestDistance = distance; }
+  }
+  recent.push({ ...best, time: now });
+  return best;
 }
 
-// 0 -> 1 with soft ends.
-function smooth(x) {
-  x = clamp(x, 0, 1);
-  return x * x * (3 - 2 * x);
-}
-
-function makeStroke(note) {
-  const B = BRUSH_CONFIG;
-  const v = note.velocity;                   // 0..1, how hard the key was hit
-  const width = B.minWidth + v * (B.maxWidth - B.minWidth);
-  // At least 3x as long as wide, so short notes still read as strokes, not dabs.
-  const length = clamp(note.duration * B.pixelsPerSecond, Math.max(B.minLength, width * 3), B.maxLength);
-
-  // Start point: pitch sets left/right (low notes left), height is random.
-  let x = ((note.midi - 21) / (108 - 21)) * canvas.width + randn() * 40;
-  let y = 60 + Math.random() * (canvas.height - 120);
-
-  // Direction: mostly sideways, with a gentle curve and a wave along the way.
-  const angle = (Math.random() < 0.5 ? 0 : Math.PI) + randn() * 0.6;
-  const bend = randn() * 0.8;
-  const waveFreq = 0.4 + Math.random() * 0.8;   // under ~1 wave per stroke: a gentle S, not a zigzag
-  const wavePhase = Math.random() * Math.PI * 2;
-
-  // The centre line of the stroke as a list of points. Each point knows its
-  // normal (sideways direction) and its width (tapered at both ends).
-  const segments = Math.max(6, Math.round(length / 8));
-  const step = length / segments;
-  const pts = [];
-  for (let i = 0; i <= segments; i++) {
-    const u = i / segments;                                    // 0 at start, 1 at end
-    const heading = angle + bend * (u - 0.5);
-    const nx = -Math.sin(heading), ny = Math.cos(heading);     // sideways unit vector
-    const wave = Math.sin(u * waveFreq * Math.PI * 2 + wavePhase) * width * B.wobble;
-    const taper = smooth(u / 0.15) * smooth((1 - u) / 0.4);   // quick press, slow lift-off
-    pts.push({ x: x + nx * wave, y: y + ny * wave, nx, ny, w: width * (0.15 + 0.85 * taper) });
-    x += Math.cos(heading) * step;
-    y += Math.sin(heading) * step;
-  }
-
-  // Bristles: thin parallel lines across the width, each a bit different.
-  const count = Math.round(5 + v * 12);
-  const bristles = [];
-  for (let i = 0; i < count; i++) {
-    const off = (count === 1 ? 0 : i / (count - 1) - 0.5) + randn() * 0.04;  // -0.5..0.5 across
-    const edge = Math.abs(off) * 2;                                           // 0 centre, 1 edge
-    const gaps = pts.map((_, j) => Math.random() < B.dryness * (0.5 + edge + j / segments));
-    bristles.push({
-      off,
-      alpha: 0.35 + Math.random() * 0.65,
-      lineWidth: (width / count) * (0.7 + Math.random() * 1.0),
-      // Edge bristles start late and run out early: ragged, dry edges.
-      first: Math.floor(edge * Math.random() * 0.25 * segments),
-      last: segments - Math.floor(edge * Math.random() * 0.4 * segments),
-      gaps,
-    });
-  }
-
-  return {
+// Called by the audio scheduler just before a note sounds.
+function addNote(note) {
+  held.push({
     start: note.time,
-    duration: Math.max(0.05, note.duration),
-    color: noteColor(note.midi, v),
-    pigment: B.pigment * (0.3 + 0.7 * v),    // loud = more paint
-    pts,
-    bristles,
-  };
+    end: note.time + note.duration,
+    velocity: note.velocity,
+    rgb: hslToRgb(noteColor(note.midi, note.velocity)),
+    angle: Math.random() * Math.PI * 2,   // which way this note pushes the water
+    spot: null,                           // chosen when the note actually starts
+  });
 }
 
-// Draw one stroke as it looks at song time `now`. Returns false once fully faded.
-function drawStroke(s, now) {
-  const progress = clamp((now - s.start) / s.duration, 0, 1);
-  if (progress === 0) return true;               // note hasn't started yet
-  const age = now - (s.start + s.duration);      // seconds since the note ended
-  const fade = age > 0 ? 1 - age / COLOR_CONFIG.fadeSeconds : 1;
-  if (fade <= 0) return false;
+// Every frame while playing: start new splats, keep feeding held notes.
+function paintNotes(now, dt) {
+  const P = PAINT_CONFIG;
+  held = held.filter((n) => {
+    if (now < n.start) return true;                    // not sounding yet
+    const v = n.velocity;
+    const radius = (P.splatSize * (0.4 + 0.6 * v)) ** 2;
+    const amount = P.pigment * (0.3 + 0.7 * v);       // loud = more pigment
+    const pigment = (a) => [n.rgb[0] * a, n.rgb[1] * a, n.rgb[2] * a, a];
 
-  const last = Math.round(progress * (s.pts.length - 1));  // how far the brush has got
-  const visible = s.pts.slice(0, last + 1);
-  if (visible.length < 2) return true;
-
-  // 1) A faint wash for the body of the stroke (outline: left edge, then right edge back).
-  ctx.fillStyle = hsla(s.color, s.pigment * 0.18 * fade);
-  ctx.beginPath();
-  for (const p of visible) ctx.lineTo(p.x + p.nx * p.w / 2, p.y + p.ny * p.w / 2);
-  for (let i = visible.length - 1; i >= 0; i--) {
-    const p = visible[i];
-    ctx.lineTo(p.x - p.nx * p.w / 2, p.y - p.ny * p.w / 2);
-  }
-  ctx.fill();
-
-  // 2) Bristle lines on top. They follow the taper, so they meet at the tips.
-  ctx.lineCap = 'round';
-  for (const b of s.bristles) {
-    ctx.lineWidth = b.lineWidth;
-    ctx.strokeStyle = hsla(s.color, s.pigment * b.alpha * 0.5 * fade);
-    ctx.beginPath();
-    let penDown = false;
-    for (let i = b.first; i <= Math.min(last, b.last); i++) {
-      const p = s.pts[i];
-      const bx = p.x + p.nx * b.off * p.w, by = p.y + p.ny * b.off * p.w;
-      if (b.gaps[i] || !penDown) ctx.moveTo(bx, by);   // a gap = dry spot, lift the pen
-      else ctx.lineTo(bx, by);
-      penDown = true;
+    if (!n.spot) {
+      // Note-on: one full splat with a push in a random direction.
+      n.spot = pickSpot(now);
+      const force = P.push * (0.3 + 0.7 * v);
+      fluid.splat(n.spot.x, n.spot.y, Math.cos(n.angle) * force, Math.sin(n.angle) * force, pigment(amount), radius);
+    } else {
+      // Held: keep adding a little pigment, pushing in a slowly turning direction so it curls.
+      n.angle += dt * 3;
+      const force = P.push * 0.25 * (0.3 + 0.7 * v);
+      fluid.splat(n.spot.x, n.spot.y, Math.cos(n.angle) * force, Math.sin(n.angle) * force,
+        pigment(amount * dt * 1.5), radius * 0.5);
     }
-    ctx.stroke();
-  }
-  return true;
+    return now < n.end;                                // drop once the note is over
+  });
 }
 
-// Repaint the whole canvas: background, then every visible stroke.
-function render() {
-  ctx.globalCompositeOperation = 'source-over';  // plain fill, no blending
-  ctx.fillStyle = MODES[mode].background;
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+function resetPaint() {
+  held = [];
+  recent = [];
+  if (fluid) fluid.clear();
+}
 
-  const now = songTime();
-  ctx.globalCompositeOperation = MODES[mode].blend;
-  strokes = strokes.filter((s) => drawStroke(s, now));   // drop fully faded strokes
-
-  // Cap overlaps: paint mode can't go darker than the cap grey ('lighten'),
-  // light mode can't go brighter than its inverse ('darken').
-  const cap = COLOR_CONFIG.overlapCap;
-  if (cap > 0) {
-    const grey = Math.round(255 * (mode === 'paint' ? cap : 1 - cap));
-    ctx.globalCompositeOperation = MODES[mode].cap;
-    ctx.fillStyle = `rgb(${grey}, ${grey}, ${grey})`;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
+function renderPaint() {
+  const P = PAINT_CONFIG;
+  fluid.render({
+    ...MODES[mode],
+    density: P.strength,
+    edgeDarkness: P.edgeDarkness,
+    edgeWidth: 4,
+    granulation: P.granulation,
+    paperTexture: mode === 'paint' ? P.paperTexture : 0,
+    minTransmit: COLOR_CONFIG.overlapCap,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -249,7 +206,7 @@ function unloadSong() {
   Tone.Transport.cancel();
   for (const t of song.tracks) { t.part.dispose(); t.synth.dispose(); }
   song = null;
-  strokes = [];
+  resetPaint();
 }
 
 function loadSong(arrayBuffer, title) {
@@ -290,8 +247,7 @@ function loadSong(arrayBuffer, title) {
       if (!isAudible(track)) return;
       const pitch = track.isDrum ? Tone.Frequency(note.midi - 24, 'midi') : Tone.Frequency(note.midi, 'midi');
       track.synth.triggerAttackRelease(pitch, track.isDrum ? 0.1 : note.duration, time, note.velocity);
-      // The stroke stays invisible until songTime() reaches note.time, so it starts with the sound.
-      strokes.push(makeStroke(note));
+      addNote(note);   // the splat waits until songTime() reaches note.time, so it lands with the sound
     }, track.notes).start(0);
   }
 
@@ -370,20 +326,35 @@ function drawTimeline() {
   }
 }
 
-// Every frame: repaint the canvas, move the playhead, stop at the end of the song.
-function tick() {
-  render();
+// Every frame: move the water, repaint, move the playhead, stop at the end of the song.
+let lastFrame = performance.now();
+function tick(frameTime) {
+  const dt = clamp((frameTime - lastFrame) / 1000, 0, 1 / 30);   // seconds since last frame
+  lastFrame = frameTime;
+
+  if (fluid) {
+    if (song && Tone.Transport.state === 'started') {   // paused = the water holds still
+      paintNotes(songTime(), dt);
+      fluid.step(dt, {
+        curl: PAINT_CONFIG.swirl,
+        velocityDissipation: PAINT_CONFIG.waterDrag,
+        dyeDissipation: 3 / COLOR_CONFIG.fadeSeconds,   // ~95% gone after fadeSeconds
+      });
+    }
+    renderPaint();
+  }
+
   if (song) {
     const t = songTime();
     const notes = song.tracks[0].notesCanvas;
     const left = notes.offsetLeft + clamp(t / song.duration, 0, 1) * notes.clientWidth;
     playhead.style.left = `${left}px`;
 
-    // Keep running past the last note so the final strokes can fade out.
+    // Keep running past the last note so the final paint can fade out.
     if (Tone.Transport.state === 'started' && t > song.duration + COLOR_CONFIG.fadeSeconds) {
       Tone.Transport.stop();
       releaseAll();
-      strokes = [];
+      resetPaint();
       setPlaying(false);
     }
   }
@@ -399,7 +370,7 @@ window.addEventListener('resize', drawTimeline);
 playBtn.onclick = async () => {
   await Tone.start();  // browsers only allow audio after a click
   if (Tone.Transport.state === 'started') {
-    Tone.Transport.pause();   // song time freezes, so strokes pause mid-fade too
+    Tone.Transport.pause();   // song time freezes, and so does the water
     releaseAll();
     setPlaying(false);
   } else {
@@ -412,14 +383,14 @@ $('restart').onclick = async () => {
   await Tone.start();
   Tone.Transport.stop();   // stop() also rewinds to 0
   releaseAll();
-  strokes = [];
+  resetPaint();
   Tone.Transport.start();
   setPlaying(true);
 };
 
-$('clear').onclick = () => { strokes = []; };
+$('clear').onclick = () => { recent = []; if (fluid) fluid.clear(); };   // held notes keep painting
 
-// The canvas is redrawn every frame, so switching modes re-blends the current strokes.
+// The canvas is redrawn every frame, so switching modes re-renders the current paint.
 $('mode').onclick = () => {
   mode = mode === 'paint' ? 'light' : 'paint';
   $('mode').textContent = `Mode: ${mode}`;
@@ -441,3 +412,5 @@ $('demo').onclick = async () => {
     console.error(err);
   }
 };
+
+if (!fluid) $('status').textContent = 'This browser can\'t run the WebGL2 paint simulation; music will still play.';
