@@ -48,7 +48,7 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 | Pitch class (note number mod 12: C, C#, D, …) | Hue. 12 hues, 30° apart around the color wheel. C is red (0°), E is green (120°), G# is blue (240°). Edit the `hues` array to choose your own. |
 | Octave | Lightness. Low notes are dark (`lightness.min`) and high notes are light (`lightness.max`), blended between `lowOctave` and `highOctave`. |
 | Velocity (how hard the note is played) | Saturation, stroke width, amount of pigment and how strongly the stroke drags the water. Loud notes give wide, deep strokes; quiet notes give thin, pale ones. |
-| Duration | Stroke length and sweep time. A normal note sweeps about `strokeLength` of the canvas width in at least half a second (so it's a swoosh, never a dot). Held notes sweep longer and further, up to 2.5×. |
+| Duration | Stroke length and sweep time. A held note's stroke unfolds over the whole note. Short notes get a minimum sweep (about 1.2–2 s at the default `flowSpeed`; loud notes sweep faster), so they're a swoosh, never a dot. The brush eases in and out, so it starts and settles gently. Held notes go further, up to 2.5× `strokeLength`. |
 
 Where a stroke goes:
 - **Melodies chain.** If a track's previous note ended less than a second
@@ -93,10 +93,11 @@ generous (long, wet, busy strokes), so mostly you'll be turning things down.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `PAINT_CONFIG.flowSpeed` | 0.35 | Master speed for all motion: how fast strokes unfold, how hard they push the water, the random currents and the drift. It works like slow motion, so loud-vs-quiet and busy-vs-calm keep their proportions. Fade still runs in real time. 1 is the old, fast speed. |
 | `PAINT_CONFIG.strokeLength` | 0.45 | A normal note's stroke length, as a fraction of the canvas width. Held notes go up to 2.5× longer. Try 0.2 for a calmer page. |
 | `PAINT_CONFIG.curviness` | 0.7 | 0 gives straight sweeps; 1 gives strong arcs and S-curves. |
 | `PAINT_CONFIG.flowNoise` | 12 | Random currents that make strokes drift and feather. 0 is still water; 30+ is choppy. |
-| `PAINT_CONFIG.flowPersistence` | 4 | Roughly how many seconds the water keeps moving after a stroke. Lower it for strokes that stay where they're painted. |
+| `PAINT_CONFIG.flowPersistence` | 4 | How long the water keeps moving after a stroke (seconds at `flowSpeed` 1; a slower `flowSpeed` stretches it out). Lower it for strokes that stay where they're painted. |
 | `PAINT_CONFIG.bleed` | 6 | Wet-on-wet spreading of pigment edges. 0 keeps crisp, wispy edges; 10+ is soft and blurry. |
 | `COLOR_CONFIG.fadeSeconds` | 4 | How long pigment lasts. Lower values give a sparser page with less overlap. |
 | `PAINT_CONFIG.swirl` | 6 | How much edges curl. High values (20+) bring back mushroom shapes. |

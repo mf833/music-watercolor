@@ -28,8 +28,9 @@ const PAINT_CONFIG = {
   strokeWidth: 0.045,    // a loud note's ribbon width, as a fraction of the canvas height
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
+  flowSpeed: 0.35,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.35 = calm
   flow: 70,              // how strongly a stroke drags the water along its path
-  flowPersistence: 4,    // roughly how many seconds the water keeps moving after being stirred
+  flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
   swirl: 6,              // how strongly the water curls at the edges (high values make mushroom shapes)
   bleed: 6,              // wet-on-wet spreading: how fast pigment edges bleed outward (0 = off)
@@ -115,8 +116,8 @@ function songTime() {
 // divide x by ASPECT when splatting.)
 
 const ASPECT = canvas.width / canvas.height;
-const MIN_SWEEP = 0.5;   // seconds: even the shortest note sweeps this long (a swoosh, never a dot)
-const MAX_SWEEP = 3;     // seconds: the longest sweep, for very long held notes
+const MIN_SWEEP = 0.5;   // seconds at flowSpeed 1: even the shortest note sweeps this long (a swoosh, never a dot)
+const MAX_SWEEP = 10;    // seconds: the longest sweep, for very long held notes
 const CHAIN_GAP = 1.0;   // seconds: a track's next note continues its last stroke if it comes this soon
 const MARGIN = 0.06;     // keep paths this far from the canvas edges
 
@@ -215,7 +216,9 @@ function addNote(note, track) {
 
   active.push({
     start: note.time,
-    sweep: clamp(note.duration, MIN_SWEEP, MAX_SWEEP),
+    // A held note unfolds over its whole duration. Short notes get a minimum
+    // sweep, scaled by flowSpeed, and loud ones sweep faster than quiet ones.
+    sweep: clamp(note.duration, (MIN_SWEEP / PAINT_CONFIG.flowSpeed) * (1.4 - 0.6 * v), MAX_SWEEP),
     path,
     length,
     done: 0,                                     // how far along the path we've painted (0..1)
@@ -232,7 +235,8 @@ function paintNotes(now) {
   active = active.filter((s) => {
     if (now < s.start) return true;                                  // not started yet
     if (s.done === 0 && now > s.start + s.sweep + 0.25) return false; // missed while the tab was hidden: skip, don't flood
-    const u = clamp((now - s.start) / s.sweep, 0, 1);
+    const t = clamp((now - s.start) / s.sweep, 0, 1);
+    const u = t * t * (3 - 2 * t);   // ease in and out: the brush starts and settles gently
     const travel = (u - s.done) * s.length;
     const steps = Math.ceil(travel / (s.width * 0.4));
     for (let k = 1; k <= steps; k++) {
@@ -433,13 +437,17 @@ function tick(frameTime) {
     if (song && Tone.Transport.state === 'started') {   // paused = the water holds still
       const now = songTime();
       paintNotes(now);
-      fluid.step(dt, {
+      // Slow motion: the water advances flowSpeed seconds per real second, so
+      // all motion slows together. Fade is divided by flowSpeed so it still
+      // happens in real time.
+      const speed = PAINT_CONFIG.flowSpeed;
+      fluid.step(dt * speed, {
         curl: PAINT_CONFIG.swirl,
         velocityDissipation: 1 / PAINT_CONFIG.flowPersistence,
-        dyeDissipation: 3 / COLOR_CONFIG.fadeSeconds,   // ~95% gone after fadeSeconds
+        dyeDissipation: 3 / COLOR_CONFIG.fadeSeconds / speed,   // ~95% gone after fadeSeconds (real time)
         noise: PAINT_CONFIG.flowNoise,
-        bleed: PAINT_CONFIG.bleed,
-        time: now,
+        bleed: PAINT_CONFIG.bleed,   // tied to water time, so blur stays in proportion to motion
+        time: now * speed,   // the random currents change slowly too
       });
     }
     renderPaint();
