@@ -1,8 +1,8 @@
 # MIDI Watercolor
 
 A static web page that plays a MIDI song and paints it as a live watercolor
-while it plays. Each note puts down soft, transparent, ragged blobs of color;
-the painting builds up over the whole song. Below the painting is a DAW-style
+while it plays. Each note becomes one brush stroke that draws itself while the
+note sounds, then fades away a few seconds after the note ends. Below the painting is a DAW-style
 timeline with one row per track, plus mute (M) and solo (S) buttons.
 
 No backend and no build step: just `index.html`, `style.css` and `app.js`.
@@ -25,12 +25,12 @@ Then open <http://localhost:8000>. Click **Bach demo** or **Load MIDI…**, then
 ## Controls
 
 - **Play / Pause**, **Restart**
-- **Clear canvas** wipes the painting (the song keeps playing).
+- **Clear canvas** wipes the strokes on screen (the song keeps playing).
 - **Mode** toggles between:
   - **paint**: `multiply` blending on paper-white. Colors mix like pigment and get darker.
   - **light**: `lighter` (additive) blending on near-black. Colors mix like light and get brighter.
 
-  Switching modes clears the canvas.
+  You can switch modes mid-song; the strokes on screen re-blend instantly.
 - **M / S** per track: mute or solo it. Muted tracks are silent and don't paint.
 
 ## How the color mapping works
@@ -41,11 +41,28 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 |---|---|
 | Pitch class (note number mod 12: C, C#, D, …) | Hue. 12 hues, 30° apart around the color wheel. C is red (0°), E is green (120°), G# is blue (240°). Edit the `hues` array to choose your own. |
 | Octave | Lightness. Low notes are dark (`lightness.min`) and high notes are light (`lightness.max`), blended between `lowOctave` and `highOctave`. |
-| Velocity (how hard the note is played) | Saturation, blob size, number of layers and opacity. Loud notes give deep, saturated blooms; quiet notes give faint washes. |
+| Velocity (how hard the note is played) | Saturation, stroke width, number of bristles and how much pigment. Loud notes give wide, rich strokes; quiet notes give thin, faint ones. |
+| Duration | Stroke length. The stroke draws itself for exactly as long as the note sounds. |
 
-Where paint lands on the canvas: **pitch sets left/right** (low notes on the
-left) and **time in the song sets top/bottom**, with some random jitter. Drum
-tracks (MIDI channel 10) get splatters of small dots instead of washes.
+Where a stroke starts on the canvas: **pitch sets left/right** (low notes on
+the left), and the height is random.
+
+## Tweaking the look
+
+These are the settings to try first (all at the top of `app.js`):
+
+- `COLOR_CONFIG.fadeSeconds` (default 4): how long strokes linger after their note
+  ends. Higher values give a denser, layered painting; lower values give a sparse
+  one that follows the music closely.
+- `BRUSH_CONFIG.pigment` (default 0.6): overall paint strength. Lower it for
+  delicate, transparent washes; raise it for bold strokes.
+- `BRUSH_CONFIG.pixelsPerSecond` (default 500) with `minLength`/`maxLength`: how
+  long strokes are for a given note length.
+
+Also available: `minWidth`/`maxWidth` (the velocity → width range), `wobble`
+(how wavy strokes are), `dryness` (dry-brush gaps), and
+`COLOR_CONFIG.overlapCap` (the darkest a paint-mode overlap can get, or the
+brightest in light mode; 0 turns the cap off).
 
 The note blocks in the timeline use the same colors.
 
