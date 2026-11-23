@@ -54,6 +54,8 @@ Where a stroke goes:
 - **Melodies chain.** If a track's previous note ended less than a second
   ago, the next stroke starts where that one ended and carries on in roughly
   the same direction. A melody reads as one continuous flowing line.
+- **Chords fan out.** Notes that start together in one track spread out from
+  the same point in different directions.
 - **Otherwise it starts in open space.** The app tries 20 random spots and
   picks the one farthest from recent strokes.
 - **Paths are smooth.** Each path is a gentle arc or an S-curve (`curviness`)

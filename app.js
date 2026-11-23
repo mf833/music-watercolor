@@ -189,7 +189,12 @@ function addNote(note, track) {
   // A melody reads as one line: continue from where this track's last stroke ended.
   let x, y, angle;
   const last = track.lastStroke;
-  if (last && note.time - last.time < CHAIN_GAP) {
+  if (last && note.time - last.start < 0.03) {
+    // Chord (starts together with the previous note): fan out from the same point.
+    x = last.startX;
+    y = last.startY;
+    angle = last.startAngle + (Math.random() < 0.5 ? 1 : -1) * (0.5 + Math.random());
+  } else if (last && note.time - last.time < CHAIN_GAP) {
     x = last.x + randn() * 0.02;
     y = last.y + randn() * 0.02;
     angle = last.angle + randn() * 0.6;
@@ -202,7 +207,10 @@ function addNote(note, track) {
 
   const path = makePath(x, y, angle, length, P.curviness);
   const end = path[path.length - 1];
-  track.lastStroke = { x: end.x, y: end.y, angle: Math.atan2(end.ty, end.tx), time: note.time + note.duration };
+  track.lastStroke = {
+    x: end.x, y: end.y, angle: Math.atan2(end.ty, end.tx), time: note.time + note.duration,   // for chaining
+    start: note.time, startX: x, startY: y, startAngle: angle,                               // for chords
+  };
   for (const p of [path[0], path[32], end]) recent.push({ x: p.x, y: p.y, time: note.time });
 
   active.push({
@@ -234,7 +242,10 @@ function paintNotes(now) {
       // Each step gets its share of the paint, so a stroke's density doesn't
       // depend on frame rate or speed (1.77 = √π, from the Gaussian blob's area).
       const share = travel / steps / (sigma * 1.77);
-      const a = s.amount * share, f = s.flow * share;
+      // Ease the push out over the last 30% so the water slows down instead of
+      // stopping dead (a sudden stop is what curls the end into a mushroom cap).
+      const easeOut = clamp((1 - uk) / 0.3, 0, 1);
+      const a = s.amount * share, f = s.flow * share * easeOut * easeOut;
       fluid.splat(p.x / ASPECT, p.y, p.tx * f, p.ty * f, [s.rgb[0] * a, s.rgb[1] * a, s.rgb[2] * a, a], sigma * sigma);
     }
     s.done = u;
