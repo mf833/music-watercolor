@@ -5,8 +5,9 @@
 // is adapted from WebGL-Fluid-Simulation by Pavel Dobryakov:
 //   https://github.com/PavelDoGreat/WebGL-Fluid-Simulation
 // Changes from the original: trimmed to the core simulation, WebGL2 only,
-// splats carry 4 channels (alpha = pigment amount), and a new watercolor
-// display shader replaces the original bloom/sunrays/shading display.
+// splats carry 4 channels (alpha = pigment amount) and are added with
+// blending inside a small box, plus new curl-noise and bleed passes and a new
+// watercolor display shader in place of the original bloom/sunrays/shading.
 //
 // ---------------------------------------------------------------------------
 // MIT License
@@ -69,9 +70,9 @@ function createFluid(canvas) {
 
   const HEADER = `precision highp float; precision highp sampler2D; varying vec2 vUv, vL, vR, vT, vB;`;
 
-  // Add a soft round blob of `color` (velocity or pigment) at `point`.
+  // A soft round blob of `color` (velocity or pigment) at `point`.
+  // It is *added* to the target with blending (see splat() below).
   const splatSource = HEADER + `
-    uniform sampler2D uTarget;
     uniform float aspectRatio;
     uniform vec4 color;
     uniform vec2 point;
@@ -79,7 +80,48 @@ function createFluid(canvas) {
     void main () {
       vec2 p = vUv - point;
       p.x *= aspectRatio;
-      gl_FragColor = texture2D(uTarget, vUv) + exp(-dot(p, p) / radius) * color;
+      gl_FragColor = exp(-dot(p, p) / radius) * color;
+    }`;
+
+  // Smooth random numbers, shared by the curl-noise and display shaders.
+  const NOISE = `
+    float hash (vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise (vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      vec2 u = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
+                 mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+    }`;
+
+  // Curl noise: gentle swirling currents that slowly change over time. Taking
+  // the "curl" of a noise field gives flow that never piles up or empties out.
+  const curlNoiseSource = HEADER + NOISE + `
+    uniform sampler2D uVelocity;
+    uniform float aspectRatio;
+    uniform float time;
+    uniform float strength;
+    uniform float dt;
+    float field (vec2 p) { return noise(p) + 0.5 * noise(p * 2.1 + 7.3); }
+    void main () {
+      vec2 p = vec2(vUv.x * aspectRatio, vUv.y) * 3.0 + vec2(time * 0.07, -time * 0.05);
+      float e = 0.02;
+      float dx = field(p + vec2(e, 0.0)) - field(p - vec2(e, 0.0));
+      float dy = field(p + vec2(0.0, e)) - field(p - vec2(0.0, e));
+      vec2 force = vec2(dy, -dx) / (2.0 * e);
+      gl_FragColor = vec4(texture2D(uVelocity, vUv).xy + force * strength * dt, 0.0, 1.0);
+    }`;
+
+  // Bleed: blend each pixel a little toward its neighbours, so pigment edges
+  // spread and feather outward like wet-on-wet watercolor.
+  const bleedSource = HEADER + `
+    uniform sampler2D uSource;
+    uniform vec2 texelSize;
+    uniform float amount;
+    void main () {
+      vec2 s = texelSize * 3.0;
+      vec4 avg = 0.25 * (texture2D(uSource, vUv + vec2(s.x, 0.0)) + texture2D(uSource, vUv - vec2(s.x, 0.0))
+                       + texture2D(uSource, vUv + vec2(0.0, s.y)) + texture2D(uSource, vUv - vec2(0.0, s.y)));
+      gl_FragColor = mix(texture2D(uSource, vUv), avg, amount);
     }`;
 
   // Move a quantity along the velocity field (look back along the flow), and let it fade.
@@ -182,14 +224,8 @@ function createFluid(canvas) {
     uniform float granulation;   // speckle inside the paint
     uniform float paperTexture;  // visible paper grain
     uniform float minTransmit;   // overlap cap: the darkest a colour channel may get
-
-    float hash (vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-    float noise (vec2 p) {
-      vec2 i = floor(p), f = fract(p);
-      vec2 u = f * f * (3.0 - 2.0 * f);
-      return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
-                 mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
-    }
+    uniform float maxPigment;    // most pigment one spot can hold, so piled-up strokes don't go black
+    ` + NOISE + `
     float fbm (vec2 p) {
       float v = 0.0, a = 0.5;
       for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }
@@ -223,17 +259,21 @@ function createFluid(canvas) {
       // Granulation: pigment settles into the paper's valleys.
       float grain = 1.0 + granulation * (1.0 - 2.0 * h);
 
-      float strength = w * (1.0 + edgeDarkness * 2.0 * rim) * max(grain, 0.0) * density;
+      // Split pigment into its colour (0..1) and how much there is, then cap
+      // the amount: overlapping strokes mix their colours but never pile up to black.
+      vec3 hue = clamp(d.rgb / max(d.a, 0.0001), 0.0, 1.0);
+      float amount = min(d.a * density, maxPigment);
+      float strength = amount * w * (1.0 + edgeDarkness * 2.0 * rim) * max(grain, 0.0);
 
       if (paintMode > 0.5) {
         // Subtractive: pigment absorbs the complement of its colour (Beer–Lambert).
-        vec3 absorbed = max(d.a - d.rgb, 0.0) * strength;
+        vec3 absorbed = (1.0 - hue) * strength;
         vec3 transmit = max(exp(-absorbed), minTransmit);
         vec3 paperColor = paper * (1.0 - paperTexture * 0.15 * (1.0 - h));
         gl_FragColor = vec4(paperColor * transmit, 1.0);
       } else {
         // Additive: the colour glows on a dark background.
-        vec3 light = 1.0 - exp(-d.rgb * strength);
+        vec3 light = 1.0 - exp(-hue * strength);
         gl_FragColor = vec4(min(paper + light * (1.0 - paper), 1.0 - minTransmit), 1.0);
       }
     }`;
@@ -274,6 +314,8 @@ function createFluid(canvas) {
     pressure: makeProgram(pressureSource),
     gradientSubtract: makeProgram(gradientSubtractSource),
     scale: makeProgram(scaleSource),
+    curlNoise: makeProgram(curlNoiseSource),
+    bleed: makeProgram(bleedSource),
     display: makeProgram(displaySource),
   };
 
@@ -356,22 +398,35 @@ function createFluid(canvas) {
     // Push the water at (x, y) by (dx, dy) and drop in pigment.
     // x, y: 0..1 (0,0 = bottom-left). color: [r×amount, g×amount, b×amount, amount].
     // radius: blob size (squared, in fractions of the canvas height).
-    // shortcut: each splat redraws the full textures; fine for hundreds per frame, scissor to the blob if dense files lag.
+    // The blob is added with blending, and only inside a small box around it
+    // (the scissor), so thousands of small splats per second stay cheap.
     splat(x, y, dx, dy, color, radius) {
-      const common = { aspectRatio: aspect, point: [x, y], radius };
-      run(programs.splat, velocity.write, { uTarget: velocity.read, color: [dx, dy, 0, 0], ...common });
-      velocity.swap();
-      run(programs.splat, dye.write, { uTarget: dye.read, color, ...common });
-      dye.swap();
+      const reach = 3 * Math.sqrt(radius);   // beyond 3 radii the blob is invisible
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.enable(gl.SCISSOR_TEST);
+      for (const [target, value] of [[velocity.read, [dx, dy, 0, 0]], [dye.read, color]]) {
+        const x0 = Math.max(0, Math.floor((x - reach / aspect) * target.width));
+        const y0 = Math.max(0, Math.floor((y - reach) * target.height));
+        gl.scissor(x0, y0, Math.ceil((2 * reach / aspect) * target.width) + 2, Math.ceil(2 * reach * target.height) + 2);
+        run(programs.splat, target, { aspectRatio: aspect, point: [x, y], radius, color: value });
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
     },
 
     // Advance the simulation by dt seconds.
-    // settings: { curl, velocityDissipation, dyeDissipation }
+    // settings: { curl, velocityDissipation, dyeDissipation, noise, bleed, time }
     step(dt, settings) {
       const texelSize = velocity.read.texel;
       run(programs.curl, curl, { texelSize, uVelocity: velocity.read });
 
       run(programs.vorticity, velocity.write, { texelSize, uVelocity: velocity.read, uCurl: curl, curl: settings.curl, dt });
+      velocity.swap();
+
+      run(programs.curlNoise, velocity.write, {
+        uVelocity: velocity.read, aspectRatio: aspect, time: settings.time, strength: settings.noise, dt,
+      });
       velocity.swap();
 
       run(programs.divergence, divergence, { texelSize, uVelocity: velocity.read });
@@ -394,6 +449,9 @@ function createFluid(canvas) {
       run(programs.advection, dye.write, {
         texelSize, uVelocity: velocity.read, uSource: dye.read, dt, dissipation: settings.dyeDissipation,
       });
+      dye.swap();
+
+      run(programs.bleed, dye.write, { uSource: dye.read, texelSize: dye.read.texel, amount: Math.min(settings.bleed * dt, 0.5) });
       dye.swap();
     },
 

@@ -1,10 +1,11 @@
 # MIDI Watercolor
 
 A static web page that plays a MIDI song and paints it as a live watercolor
-while it plays. A GPU fluid simulation runs underneath. Each note drops pigment
-into the "water" and gives it a push, so the color flows, swirls and curls like
-ink, with darker rims, grainy texture and paper showing through. Pigment slowly
-fades away. Below the painting is a DAW-style
+while it plays. A GPU fluid simulation runs underneath. Each note is one long
+flowing stroke: a "brush" sweeps along a curved path, laying pigment into the
+water and dragging the water with it. The color then keeps drifting, curling
+and bleeding outward, with darker rims, grainy texture and paper showing
+through, until it slowly fades away. Below the painting is a DAW-style
 timeline with one row per track, plus mute (M) and solo (S) buttons.
 
 No backend and no build step: just `index.html`, `style.css`, `app.js` and
@@ -46,11 +47,17 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 |---|---|
 | Pitch class (note number mod 12: C, C#, D, …) | Hue. 12 hues, 30° apart around the color wheel. C is red (0°), E is green (120°), G# is blue (240°). Edit the `hues` array to choose your own. |
 | Octave | Lightness. Low notes are dark (`lightness.min`) and high notes are light (`lightness.max`), blended between `lowOctave` and `highOctave`. |
-| Velocity (how hard the note is played) | Saturation, splat size, amount of pigment and how hard the water is pushed. Loud notes give big, deep, swirling blooms; quiet notes give small, pale ones. |
-| Duration | A held note keeps feeding pigment into the same spot, stirring in a slowly turning direction, so long notes grow bigger and curl. |
+| Velocity (how hard the note is played) | Saturation, stroke width, amount of pigment and how strongly the stroke drags the water. Loud notes give wide, deep strokes; quiet notes give thin, pale ones. |
+| Duration | Stroke length and sweep time. A normal note sweeps about `strokeLength` of the canvas width in at least half a second (so it's a swoosh, never a dot). Held notes sweep longer and further, up to 2.5×. |
 
-Where a splat lands: the app tries 20 random spots and picks the one farthest
-from recent splats, so shapes rarely overlap and colors stay clean.
+Where a stroke goes:
+- **Melodies chain.** If a track's previous note ended less than a second
+  ago, the next stroke starts where that one ended and carries on in roughly
+  the same direction. A melody reads as one continuous flowing line.
+- **Otherwise it starts in open space.** The app tries 20 random spots and
+  picks the one farthest from recent strokes.
+- **Paths are smooth.** Each path is a gentle arc or an S-curve (`curviness`)
+  and bounces off the canvas edges.
 
 The note blocks in the timeline use the same colors.
 
@@ -58,9 +65,15 @@ The note blocks in the timeline use the same colors.
 
 1. **Fluid sim** (`fluid.js`): a stable-fluids simulation on the GPU. Each frame
    it carries the pigment along with the water (advection), adds swirl
-   (curl / vorticity), and keeps the water from compressing (pressure).
-2. **Pigment**: each pixel stores how much pigment is there and what color it is.
-3. **Watercolor display** (a shader in `fluid.js`):
+   (curl / vorticity) and gentle random currents (curl noise), keeps the water
+   from compressing (pressure), and lets pigment bleed into its neighbors.
+2. **Strokes**: while a note sweeps, many small soft dabs of pigment and
+   velocity are laid along its path. The velocity points along the path, so the
+   water flows with the stroke instead of being punched outward.
+3. **Pigment**: each pixel stores how much pigment is there and what color it
+   is. The amount is capped, so overlapping strokes mix colors rather than
+   piling up to black.
+4. **Watercolor display** (a shader in `fluid.js`):
    - **Paint mode is subtractive.** Pigment absorbs the complement of its
      color (Beer–Lambert law), so it darkens the paper like real paint and
      stays saturated instead of turning grey.
@@ -73,22 +86,23 @@ The note blocks in the timeline use the same colors.
 
 ## Tweaking the look
 
-These are the settings to try first (all at the top of `app.js`):
+All settings are at the top of `app.js`. The defaults are deliberately
+generous (long, wet, busy strokes), so mostly you'll be turning things down.
 
-- `PAINT_CONFIG.swirl` (default 25): how much the water curls. Try 0 for calm
-  blots, or 50+ for tight ink-in-water spirals. `PAINT_CONFIG.push` (120) sets
-  how far each note shoves the paint.
-- `COLOR_CONFIG.fadeSeconds` (default 4): how long pigment lasts. Higher values
-  fill the page with more shapes, which then overlap more.
-- `PAINT_CONFIG.edgeDarkness` (default 1.0): how much darker the rims are. 0
-  turns it off; 2–3 gives strong outlines.
-- `PAINT_CONFIG.splatSize` (default 0.04): how big a loud note's splat is, as a
-  fraction of the canvas height.
+| Setting | Default | What it does |
+|---|---|---|
+| `PAINT_CONFIG.strokeLength` | 0.45 | A normal note's stroke length, as a fraction of the canvas width. Held notes go up to 2.5× longer. Try 0.2 for a calmer page. |
+| `PAINT_CONFIG.curviness` | 0.7 | 0 gives straight sweeps; 1 gives strong arcs and S-curves. |
+| `PAINT_CONFIG.flowNoise` | 12 | Random currents that make strokes drift and feather. 0 is still water; 30+ is choppy. |
+| `PAINT_CONFIG.flowPersistence` | 4 | Roughly how many seconds the water keeps moving after a stroke. Lower it for strokes that stay where they're painted. |
+| `PAINT_CONFIG.bleed` | 6 | Wet-on-wet spreading of pigment edges. 0 keeps crisp, wispy edges; 10+ is soft and blurry. |
+| `COLOR_CONFIG.fadeSeconds` | 4 | How long pigment lasts. Lower values give a sparser page with less overlap. |
+| `PAINT_CONFIG.swirl` | 6 | How much edges curl. High values (20+) bring back mushroom shapes. |
+| `PAINT_CONFIG.edgeDarkness` | 1.0 | How much darker the rims are. 0 turns it off. |
 
-Also available: `pigment` (how much pigment per note), `strength` (overall
-darkness on screen), `granulation`, `paperTexture`, `waterDrag` (how quickly
-motion settles) and `COLOR_CONFIG.overlapCap` (the darkest a paint-mode overlap
-can get, or the brightest in light mode; 0 turns the cap off).
+Also available: `strokeWidth`, `pigment`, `flow` (how strongly a stroke drags
+the water), `strength` (overall darkness), `granulation`, `paperTexture` and
+`COLOR_CONFIG.overlapCap`.
 
 ## Credits
 
@@ -124,7 +138,7 @@ All paths in the code are relative, so the site works under the `/music-watercol
 ## Phase 1 limits
 
 - Each track uses one simple synth sound, not real General MIDI instruments.
-- Very dense MIDI files (hundreds of notes sounding at once) may run slowly,
-  because every splat redraws the full pigment texture.
+- Very dense MIDI files (many tracks, fast notes) will fill the page quickly
+  at the default settings. Lower `strokeLength` or `fadeSeconds` for those.
 - The timeline always fits the whole song to the window width (no zoom or scroll).
 - Not included yet: audio stem input, export, editing.

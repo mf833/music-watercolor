@@ -22,15 +22,22 @@ const COLOR_CONFIG = {
 };
 
 const PAINT_CONFIG = {
-  splatSize: 0.04,       // size of a loud note's splat, as a fraction of the canvas height
-  pigment: 1.0,          // how much pigment a loud note puts down
-  push: 120,             // how hard a loud note pushes the water (makes the paint flow)
-  swirl: 25,             // how strongly the water curls into eddies (0 = no extra swirl)
+  // Strokes
+  strokeLength: 0.45,    // a normal note's stroke, as a fraction of the canvas width (held notes go longer)
+  curviness: 0.7,        // 0 = straight sweeps, 1 = strong arcs and S-curves
+  strokeWidth: 0.045,    // a loud note's ribbon width, as a fraction of the canvas height
+  pigment: 2.5,          // how much pigment a loud note lays down
+  // Water
+  flow: 70,              // how strongly a stroke drags the water along its path
+  flowPersistence: 4,    // roughly how many seconds the water keeps moving after being stirred
+  flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
+  swirl: 6,              // how strongly the water curls at the edges (high values make mushroom shapes)
+  bleed: 6,              // wet-on-wet spreading: how fast pigment edges bleed outward (0 = off)
+  // Look
   edgeDarkness: 1.0,     // how much pigment pools darker at the rim of each shape
   granulation: 0.35,     // speckled texture inside the paint (0 = smooth)
   paperTexture: 0.6,     // how visible the paper grain is
   strength: 1.6,         // overall paint strength on screen
-  waterDrag: 0.6,        // how quickly the water's motion settles (higher = calmer)
 };
 
 // MIDI note number (0–127) + velocity (0–1)  ->  { h, s, l }
@@ -99,70 +106,146 @@ function songTime() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. NOTES -> SPLATS OF PIGMENT IN WATER
+// 3. NOTES -> FLOWING STROKES OF PIGMENT
 // ---------------------------------------------------------------------------
-let held = [];     // notes that are sounding (or about to): each keeps feeding pigment
-let recent = [];   // where recent splats landed: { x, y, time } — used to spread new ones out
+// Each note becomes one stroke: an emitter travels along a smooth curved path,
+// laying pigment and dragging the water along the direction it moves.
+// Positions here are in "height units": x runs 0..ASPECT, y runs 0..1, so that
+// distances are the same in both directions. (The GPU wants x as 0..1, so we
+// divide x by ASPECT when splatting.)
 
-// Pick a spot far from recent splats so shapes rarely overlap and colours stay clean.
+const ASPECT = canvas.width / canvas.height;
+const MIN_SWEEP = 0.5;   // seconds: even the shortest note sweeps this long (a swoosh, never a dot)
+const MAX_SWEEP = 3;     // seconds: the longest sweep, for very long held notes
+const CHAIN_GAP = 1.0;   // seconds: a track's next note continues its last stroke if it comes this soon
+const MARGIN = 0.06;     // keep paths this far from the canvas edges
+
+let active = [];   // strokes being drawn right now (or about to start)
+let recent = [];   // points on recent strokes { x, y, time }; new strokes avoid them
+
+// Roughly bell-shaped random number around 0 (about -1..1).
+function randn() {
+  return (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+}
+
+// A smooth path of `length` starting at (x, y), heading at `angle` (radians).
+// It bends as either a gentle arc or an S-curve, and bounces off the edges.
+// Returns 65 points, each with a position and a unit tangent (tx, ty).
+function makePath(x, y, angle, length, curviness) {
+  const N = 64;
+  const step = length / N;
+  const turn = curviness * Math.PI * (Math.random() * 2 - 1);   // how much the path turns in total
+  const sCurve = Math.random() < 0.5;
+  let flipX = 1, flipY = 1;                                       // flipped after bouncing off a wall
+  const pts = [];
+  for (let i = 0; i <= N; i++) {
+    const u = i / N;
+    const heading = angle + (sCurve ? 0.5 * turn * Math.sin(2 * Math.PI * u) : turn * u);
+    let dx = Math.cos(heading) * flipX, dy = Math.sin(heading) * flipY;
+    if (x + dx * step < MARGIN || x + dx * step > ASPECT - MARGIN) { flipX = -flipX; dx = -dx; }
+    if (y + dy * step < MARGIN || y + dy * step > 1 - MARGIN) { flipY = -flipY; dy = -dy; }
+    pts.push({ x, y, tx: dx, ty: dy });
+    x += dx * step;
+    y += dy * step;
+  }
+  return pts;
+}
+
+// Position + tangent at fraction u (0..1) along a path, blending between points.
+function pointAt(path, u) {
+  const f = u * (path.length - 1);
+  const i = Math.min(Math.floor(f), path.length - 2);
+  const t = f - i, a = path[i], b = path[i + 1];
+  return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, tx: a.tx, ty: a.ty };
+}
+
+// Self-check: a very curvy path stays on the canvas.
+console.assert(makePath(0.5, 0.5, 0, 5, 1).every((p) => p.x >= 0 && p.x <= ASPECT && p.y >= 0 && p.y <= 1),
+  'paths stay on the canvas');
+
+// Pick a start spot far from recent strokes, so colours stay clean.
 // Best-candidate sampling: try 20 random spots, keep the one farthest from its nearest neighbour.
 function pickSpot(now) {
-  recent = recent.filter((r) => now - r.time < COLOR_CONFIG.fadeSeconds && r.time <= now);
-  const aspect = canvas.width / canvas.height;
+  recent = recent.filter((r) => now - r.time < COLOR_CONFIG.fadeSeconds);
   let best = null, bestDistance = -1;
   for (let i = 0; i < 20; i++) {
-    const x = 0.08 + Math.random() * 0.84, y = 0.1 + Math.random() * 0.8;
+    const x = (0.1 + Math.random() * 0.8) * ASPECT, y = 0.1 + Math.random() * 0.8;
     let distance = Infinity;
-    for (const r of recent) distance = Math.min(distance, Math.hypot((x - r.x) * aspect, y - r.y));
+    for (const r of recent) distance = Math.min(distance, Math.hypot(x - r.x, y - r.y));
     if (distance > bestDistance) { best = { x, y }; bestDistance = distance; }
   }
-  recent.push({ ...best, time: now });
   return best;
 }
 
-// Called by the audio scheduler just before a note sounds.
-function addNote(note) {
+// Called by the audio scheduler just before a note sounds: plan its stroke.
+function addNote(note, track) {
   if (!fluid) return;
-  held.push({
+  const P = PAINT_CONFIG;
+  const v = note.velocity;
+
+  // Longer notes get longer strokes (up to 2.5x), but every stroke is a clear sweep.
+  const length = ASPECT * P.strokeLength * clamp(1 + 0.8 * (note.duration - 0.25), 1, 2.5);
+
+  // A melody reads as one line: continue from where this track's last stroke ended.
+  let x, y, angle;
+  const last = track.lastStroke;
+  if (last && note.time - last.time < CHAIN_GAP) {
+    x = last.x + randn() * 0.02;
+    y = last.y + randn() * 0.02;
+    angle = last.angle + randn() * 0.6;
+  } else {
+    ({ x, y } = pickSpot(note.time));
+    angle = Math.random() * Math.PI * 2;
+  }
+  x = clamp(x, MARGIN, ASPECT - MARGIN);
+  y = clamp(y, MARGIN, 1 - MARGIN);
+
+  const path = makePath(x, y, angle, length, P.curviness);
+  const end = path[path.length - 1];
+  track.lastStroke = { x: end.x, y: end.y, angle: Math.atan2(end.ty, end.tx), time: note.time + note.duration };
+  for (const p of [path[0], path[32], end]) recent.push({ x: p.x, y: p.y, time: note.time });
+
+  active.push({
     start: note.time,
-    end: note.time + note.duration,
-    velocity: note.velocity,
-    rgb: hslToRgb(noteColor(note.midi, note.velocity)),
-    angle: Math.random() * Math.PI * 2,   // which way this note pushes the water
-    spot: null,                           // chosen when the note actually starts
+    sweep: clamp(note.duration, MIN_SWEEP, MAX_SWEEP),
+    path,
+    length,
+    done: 0,                                     // how far along the path we've painted (0..1)
+    rgb: hslToRgb(noteColor(note.midi, v)),
+    width: P.strokeWidth * (0.5 + 0.5 * v),      // loud = wider
+    amount: P.pigment * (0.4 + 0.6 * v),         // loud = more pigment
+    flow: P.flow * (0.4 + 0.6 * v),
   });
 }
 
-// Every frame while playing: start new splats, keep feeding held notes.
-function paintNotes(now, dt) {
-  const P = PAINT_CONFIG;
-  held = held.filter((n) => {
-    if (now < n.start) return true;                    // not sounding yet
-    if (!n.spot && now > n.end + 0.25) return false;   // missed while the tab was hidden: skip, don't flood
-    const v = n.velocity;
-    const radius = (P.splatSize * (0.4 + 0.6 * v)) ** 2;
-    const amount = P.pigment * (0.3 + 0.7 * v);       // loud = more pigment
-    const pigment = (a) => [n.rgb[0] * a, n.rgb[1] * a, n.rgb[2] * a, a];
-
-    if (!n.spot) {
-      // Note-on: one full splat with a push in a random direction.
-      n.spot = pickSpot(now);
-      const force = P.push * (0.3 + 0.7 * v);
-      fluid.splat(n.spot.x, n.spot.y, Math.cos(n.angle) * force, Math.sin(n.angle) * force, pigment(amount), radius);
-    } else {
-      // Held: keep adding a little pigment, pushing in a slowly turning direction so it curls.
-      n.angle += dt * 3;
-      const force = P.push * 0.25 * (0.3 + 0.7 * v);
-      fluid.splat(n.spot.x, n.spot.y, Math.cos(n.angle) * force, Math.sin(n.angle) * force,
-        pigment(amount * dt * 1.5), radius * 0.5);
+// Every frame while playing: move each stroke's emitter forward and paint the
+// stretch it covered, in small steps so the ribbon is continuous.
+function paintNotes(now) {
+  active = active.filter((s) => {
+    if (now < s.start) return true;                                  // not started yet
+    if (s.done === 0 && now > s.start + s.sweep + 0.25) return false; // missed while the tab was hidden: skip, don't flood
+    const u = clamp((now - s.start) / s.sweep, 0, 1);
+    const travel = (u - s.done) * s.length;
+    const steps = Math.ceil(travel / (s.width * 0.4));
+    for (let k = 1; k <= steps; k++) {
+      const uk = s.done + ((u - s.done) * k) / steps;
+      const p = pointAt(s.path, uk);
+      const sigma = s.width * (0.35 + 0.65 * Math.sin(Math.PI * uk));   // tapered at both ends
+      // Each step gets its share of the paint, so a stroke's density doesn't
+      // depend on frame rate or speed (1.77 = √π, from the Gaussian blob's area).
+      const share = travel / steps / (sigma * 1.77);
+      const a = s.amount * share, f = s.flow * share;
+      fluid.splat(p.x / ASPECT, p.y, p.tx * f, p.ty * f, [s.rgb[0] * a, s.rgb[1] * a, s.rgb[2] * a, a], sigma * sigma);
     }
-    return now < n.end;                                // drop once the note is over
+    s.done = u;
+    return u < 1;
   });
 }
 
 function resetPaint() {
-  held = [];
+  active = [];
   recent = [];
+  if (song) for (const t of song.tracks) t.lastStroke = null;
   if (fluid) fluid.clear();
 }
 
@@ -176,6 +259,7 @@ function renderPaint() {
     granulation: P.granulation,
     paperTexture: mode === 'paint' ? P.paperTexture : 0,
     minTransmit: COLOR_CONFIG.overlapCap,
+    maxPigment: 2.5,   // ~ a fully saturated single stroke; overlaps mix instead of going black
   });
 }
 
@@ -249,7 +333,7 @@ function loadSong(arrayBuffer, title) {
       if (!isAudible(track)) return;
       const pitch = track.isDrum ? Tone.Frequency(note.midi - 24, 'midi') : Tone.Frequency(note.midi, 'midi');
       track.synth.triggerAttackRelease(pitch, track.isDrum ? 0.1 : note.duration, time, note.velocity);
-      addNote(note);   // the splat waits until songTime() reaches note.time, so it lands with the sound
+      addNote(note, track);   // the stroke waits until songTime() reaches note.time, so it lands with the sound
     }, track.notes).start(0);
   }
 
@@ -336,11 +420,15 @@ function tick(frameTime) {
 
   if (fluid) {
     if (song && Tone.Transport.state === 'started') {   // paused = the water holds still
-      paintNotes(songTime(), dt);
+      const now = songTime();
+      paintNotes(now);
       fluid.step(dt, {
         curl: PAINT_CONFIG.swirl,
-        velocityDissipation: PAINT_CONFIG.waterDrag,
+        velocityDissipation: 1 / PAINT_CONFIG.flowPersistence,
         dyeDissipation: 3 / COLOR_CONFIG.fadeSeconds,   // ~95% gone after fadeSeconds
+        noise: PAINT_CONFIG.flowNoise,
+        bleed: PAINT_CONFIG.bleed,
+        time: now,
       });
     }
     renderPaint();
@@ -390,7 +478,7 @@ $('restart').onclick = async () => {
   setPlaying(true);
 };
 
-$('clear').onclick = () => { recent = []; if (fluid) fluid.clear(); };   // held notes keep painting
+$('clear').onclick = () => { recent = []; if (fluid) fluid.clear(); };   // strokes in progress keep painting
 
 // The canvas is redrawn every frame, so switching modes re-renders the current paint.
 $('mode').onclick = () => {
