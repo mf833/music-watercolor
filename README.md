@@ -52,6 +52,8 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 Where a splat lands: the app tries 20 random spots and picks the one farthest
 from recent splats, so shapes rarely overlap and colors stay clean.
 
+The note blocks in the timeline use the same colors.
+
 ## How the painting works
 
 1. **Fluid sim** (`fluid.js`): a stable-fluids simulation on the GPU. Each frame
@@ -87,8 +89,6 @@ Also available: `pigment` (how much pigment per note), `strength` (overall
 darkness on screen), `granulation`, `paperTexture`, `waterDrag` (how quickly
 motion settles) and `COLOR_CONFIG.overlapCap` (the darkest a paint-mode overlap
 can get, or the brightest in light mode; 0 turns the cap off).
-
-The note blocks in the timeline use the same colors.
 
 ## Credits
 

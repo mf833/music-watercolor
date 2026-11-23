@@ -122,6 +122,7 @@ function pickSpot(now) {
 
 // Called by the audio scheduler just before a note sounds.
 function addNote(note) {
+  if (!fluid) return;
   held.push({
     start: note.time,
     end: note.time + note.duration,
@@ -137,6 +138,7 @@ function paintNotes(now, dt) {
   const P = PAINT_CONFIG;
   held = held.filter((n) => {
     if (now < n.start) return true;                    // not sounding yet
+    if (!n.spot && now > n.end + 0.25) return false;   // missed while the tab was hidden: skip, don't flood
     const v = n.velocity;
     const radius = (P.splatSize * (0.4 + 0.6 * v)) ** 2;
     const amount = P.pigment * (0.3 + 0.7 * v);       // loud = more pigment
