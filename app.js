@@ -249,7 +249,10 @@ function paintNotes(now) {
       // Ease the push out over the last 30% so the water slows down instead of
       // stopping dead (a sudden stop is what curls the end into a mushroom cap).
       const easeOut = clamp((1 - uk) / 0.3, 0, 1);
-      const a = s.amount * share, f = s.flow * share * easeOut * easeOut;
+      // Push softer near the walls, so the brush turns around gently instead of slamming into them.
+      const edge = Math.min(p.x, ASPECT - p.x, p.y, 1 - p.y);
+      const wallEase = clamp((edge - MARGIN) / 0.12, 0.25, 1);
+      const a = s.amount * share, f = s.flow * share * easeOut * easeOut * wallEase;
       fluid.splat(p.x / ASPECT, p.y, p.tx * f, p.ty * f, [s.rgb[0] * a, s.rgb[1] * a, s.rgb[2] * a, a], sigma * sigma);
     }
     s.done = u;

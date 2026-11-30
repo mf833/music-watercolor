@@ -178,6 +178,9 @@ function createFluid(canvas) {
       force *= curl * C;
       force.y *= -1.0;
       vec2 velocity = texture2D(uVelocity, vUv).xy + force * dt;
+      // Soft cushion at the walls: water slows as it nears an edge, so it bounces back gently.
+      vec2 nearWall = 1.0 - smoothstep(0.0, 0.1, min(vUv, 1.0 - vUv));
+      velocity /= 1.0 + 4.0 * dt * nearWall;
       gl_FragColor = vec4(clamp(velocity, -1000.0, 1000.0), 0.0, 1.0);
     }`;
 
