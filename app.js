@@ -118,25 +118,47 @@ function songTime() {
 const ASPECT = canvas.width / canvas.height;
 const MIN_SWEEP = 0.5;   // seconds at flowSpeed 1: even the shortest note sweeps this long (a swoosh, never a dot)
 const MAX_SWEEP = 10;    // seconds: the longest sweep, for very long held notes
-const CHAIN_GAP = 1.0;   // seconds: a track's next note continues its last stroke if it comes this soon
 const MARGIN = 0.06;     // keep paths this far from the canvas edges
 
 let active = [];   // strokes being drawn right now (or about to start)
-let recent = [];   // points on recent strokes { x, y, time }; new strokes avoid them
 
-// Roughly bell-shaped random number around 0 (about -1..1).
-function randn() {
-  return (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+// Seeded random numbers (mulberry32): the same seed always gives the same
+// sequence, so the same song always paints the same picture.
+function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// Roughly bell-shaped random number around 0 (about -1..1), from a seeded rng.
+function randn(rng) {
+  return (rng() + rng() + rng() - 1.5) / 1.5;
+}
+
+// Where and how a pitch paints, the same every time: low notes on the left,
+// high on the right; direction from the pitch class (C points right, each
+// semitone turns 30°); height and curve shape fixed per note number.
+function pitchStroke(midi) {
+  const rng = seeded(midi * 7919 + 17);
+  return {
+    x: (0.15 + 0.7 * clamp((midi - 21) / 87, 0, 1)) * ASPECT,
+    y: 0.15 + 0.7 * rng(),
+    angle: ((midi % 12) / 12) * Math.PI * 2,
+    turn: (rng() * 2 - 1),   // -1..1, scaled by curviness
+    sCurve: rng() < 0.5,
+  };
 }
 
 // A smooth path of `length` starting at (x, y), heading at `angle` (radians).
-// It bends as either a gentle arc or an S-curve, and bounces off the edges.
+// It bends as either a gentle arc (turn = total turn in radians) or an
+// S-curve, and bounces off the edges.
 // Returns 65 points, each with a position and a unit tangent (tx, ty).
-function makePath(x, y, angle, length, curviness) {
+function makePath(x, y, angle, length, turn, sCurve) {
   const N = 64;
   const step = length / N;
-  const turn = curviness * Math.PI * (Math.random() * 2 - 1);   // how much the path turns in total
-  const sCurve = Math.random() < 0.5;
   let flipX = 1, flipY = 1;                                       // flipped after bouncing off a wall
   const pts = [];
   for (let i = 0; i <= N; i++) {
@@ -161,22 +183,12 @@ function pointAt(path, u) {
 }
 
 // Self-check: a very curvy path stays on the canvas.
-console.assert(makePath(0.5, 0.5, 0, 5, 1).every((p) => p.x >= 0 && p.x <= ASPECT && p.y >= 0 && p.y <= 1),
+console.assert(makePath(0.5, 0.5, 0, 5, Math.PI, true).every((p) => p.x >= 0 && p.x <= ASPECT && p.y >= 0 && p.y <= 1),
   'paths stay on the canvas');
 
-// Pick a start spot far from recent strokes, so colours stay clean.
-// Best-candidate sampling: try 20 random spots, keep the one farthest from its nearest neighbour.
-function pickSpot(now) {
-  recent = recent.filter((r) => now - r.time < COLOR_CONFIG.fadeSeconds);
-  let best = null, bestDistance = -1;
-  for (let i = 0; i < 20; i++) {
-    const x = (0.1 + Math.random() * 0.8) * ASPECT, y = 0.1 + Math.random() * 0.8;
-    let distance = Infinity;
-    for (const r of recent) distance = Math.min(distance, Math.hypot(x - r.x, y - r.y));
-    if (distance > bestDistance) { best = { x, y }; bestDistance = distance; }
-  }
-  return best;
-}
+// Self-check: placement is deterministic, and different pitch classes point different ways.
+console.assert(JSON.stringify(pitchStroke(60)) === JSON.stringify(pitchStroke(60)), 'same pitch -> same stroke');
+console.assert(pitchStroke(60).angle !== pitchStroke(62).angle, 'pitch class -> direction');
 
 // Called by the audio scheduler just before a note sounds: plan its stroke.
 function addNote(note, track) {
@@ -187,32 +199,16 @@ function addNote(note, track) {
   // Longer notes get longer strokes (up to 2.5x), but every stroke is a clear sweep.
   const length = ASPECT * P.strokeLength * clamp(1 + 0.8 * (note.duration - 0.25), 1, 2.5);
 
-  // A melody reads as one line: continue from where this track's last stroke ended.
-  let x, y, angle;
-  const last = track.lastStroke;
-  if (last && note.time - last.start < 0.03) {
-    // Chord (starts together with the previous note): fan out from the same point.
-    x = last.startX;
-    y = last.startY;
-    angle = last.startAngle + (Math.random() < 0.5 ? 1 : -1) * (0.5 + Math.random());
-  } else if (last && note.time - last.time < CHAIN_GAP) {
-    x = last.x + randn() * 0.02;
-    y = last.y + randn() * 0.02;
-    angle = last.angle + randn() * 0.6;
-  } else {
-    ({ x, y } = pickSpot(note.time));
-    angle = Math.random() * Math.PI * 2;
-  }
-  x = clamp(x, MARGIN, ASPECT - MARGIN);
-  y = clamp(y, MARGIN, 1 - MARGIN);
-
-  const path = makePath(x, y, angle, length, P.curviness);
-  const end = path[path.length - 1];
-  track.lastStroke = {
-    x: end.x, y: end.y, angle: Math.atan2(end.ty, end.tx), time: note.time + note.duration,   // for chaining
-    start: note.time, startX: x, startY: y, startAngle: angle,                               // for chords
-  };
-  for (const p of [path[0], path[32], end]) recent.push({ x: p.x, y: p.y, time: note.time });
+  // Each pitch has a home stroke, so repeated notes layer in one place and
+  // build up deeper colour. A tiny wobble, seeded by pitch and time, keeps it
+  // hand-painted while every replay comes out identical.
+  const home = pitchStroke(note.midi);
+  const wobble = seeded(note.midi * 7919 + Math.round(note.time * 1000) * 31);
+  const x = clamp(home.x + randn(wobble) * 0.012, MARGIN, ASPECT - MARGIN);
+  const y = clamp(home.y + randn(wobble) * 0.012, MARGIN, 1 - MARGIN);
+  const angle = home.angle + randn(wobble) * 0.12;
+  const turn = P.curviness * Math.PI * (home.turn + randn(wobble) * 0.05);
+  const path = makePath(x, y, angle, length, turn, home.sCurve);
 
   active.push({
     start: note.time,
@@ -262,8 +258,6 @@ function paintNotes(now) {
 
 function resetPaint() {
   active = [];
-  recent = [];
-  if (song) for (const t of song.tracks) t.lastStroke = null;
   if (fluid) fluid.clear();
 }
 
@@ -500,7 +494,7 @@ $('restart').onclick = async () => {
   setPlaying(true);
 };
 
-$('clear').onclick = () => { recent = []; if (fluid) fluid.clear(); };   // strokes in progress keep painting
+$('clear').onclick = () => { if (fluid) fluid.clear(); };   // strokes in progress keep painting
 
 // The canvas is redrawn every frame, so switching modes re-renders the current paint.
 $('mode').onclick = () => {

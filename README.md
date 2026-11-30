@@ -51,13 +51,15 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 | Duration | Stroke length and sweep time. A held note's stroke unfolds over the whole note. Short notes get a minimum sweep (about 2.4–4 s at the default `flowSpeed`; loud notes sweep faster), so they're a swoosh, never a dot. The brush eases in and out, so it starts and settles gently. Held notes go further, up to 2.5× `strokeLength`. |
 
 Where a stroke goes:
-- **Melodies chain.** If a track's previous note ended less than a second
-  ago, the next stroke starts where that one ended and carries on in roughly
-  the same direction. A melody reads as one continuous flowing line.
-- **Chords fan out.** Notes that start together in one track spread out from
-  the same point in different directions.
-- **Otherwise it starts in open space.** The app tries 20 random spots and
-  picks the one farthest from recent strokes.
+- **Each pitch has a home.** Low notes start on the left, high notes on the
+  right; each note number has its own fixed height and curve shape.
+- **Direction comes from the pitch class.** C points right and each semitone
+  turns the stroke 30° further.
+- **Repeats layer up.** A repeated note paints over the same stroke, so
+  repetition builds deeper color in one place.
+- **Same song, same painting.** A tiny wobble (seeded by pitch and time)
+  keeps it hand-painted, but there's no true randomness, so every replay
+  lays down the same strokes.
 - **Paths are smooth.** Each path is a gentle arc or an S-curve (`curviness`)
   and bounces off the canvas edges.
 
