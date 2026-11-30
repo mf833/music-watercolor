@@ -23,35 +23,23 @@ const COLOR_CONFIG = {
 
 const PAINT_CONFIG = {
   // Strokes
+  strokeLength: 0.22,    // a normal note's stroke, as a fraction of the canvas width (held notes go longer)
   curviness: 0.7,        // 0 = straight sweeps, 1 = strong arcs and S-curves
+  strokeWidth: 0.045,    // a loud note's ribbon width, as a fraction of the canvas height
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
-  flowSpeed: 0.08,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.08 = very calm
+  flowSpeed: 0.25,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.25 = calm
   flow: 70,              // how strongly a stroke drags the water along its path
   flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
+  swirl: 6,              // how strongly the water curls at the edges (high values make mushroom shapes)
   bleed: 6,              // wet-on-wet spreading: how fast pigment edges bleed outward (0 = off)
   // Look
   edgeDarkness: 1.0,     // how much pigment pools darker at the rim of each shape
   granulation: 0.35,     // speckled texture inside the paint (0 = smooth)
   paperTexture: 0.6,     // how visible the paper grain is
   strength: 1.6,         // overall paint strength on screen
-  // strokeLength, strokeWidth and swirl are set by the Clarity ↔ Flow slider (STYLE_PRESETS below).
 };
-
-// The Clarity ↔ Flow slider blends between these two (0 = clarity, 1 = flow).
-//   strokeLength: a normal note's stroke, as a fraction of the canvas width (held notes go longer)
-//   strokeWidth:  a loud note's ribbon width, as a fraction of the canvas height
-//   swirl:        how strongly the water curls (high values give tendrils and mushroom shapes)
-const STYLE_PRESETS = {
-  clarity: { strokeLength: 0.16, strokeWidth: 0.045, swirl: 6 },   // separate, readable strokes
-  flow:    { strokeLength: 0.22, strokeWidth: 0.03,  swirl: 25 },  // curling tendrils (swirl 25 = the first fluid version)
-};
-function setStyle(t) {
-  const { clarity: a, flow: b } = STYLE_PRESETS;
-  for (const k in a) PAINT_CONFIG[k] = a[k] + (b[k] - a[k]) * t;
-}
-setStyle(0.5);   // default: halfway
 
 // MIDI note number (0–127) + velocity (0–1)  ->  { h, s, l }
 function noteColor(midi, velocity = 1) {
@@ -226,9 +214,7 @@ function addNote(note, track) {
     start: note.time,
     // A held note unfolds over its whole duration. Short notes get a minimum
     // sweep, scaled by flowSpeed, and loud ones sweep faster than quiet ones.
-    // Longer strokes (toward Flow) take proportionally longer, so the brush pace stays the same.
-    sweep: clamp(note.duration, (MIN_SWEEP / PAINT_CONFIG.flowSpeed) * (1.4 - 0.6 * v), MAX_SWEEP)
-      * (P.strokeLength / STYLE_PRESETS.clarity.strokeLength),
+    sweep: clamp(note.duration, (MIN_SWEEP / PAINT_CONFIG.flowSpeed) * (1.4 - 0.6 * v), MAX_SWEEP),
     path,
     length,
     done: 0,                                     // how far along the path we've painted (0..1)
@@ -507,8 +493,6 @@ $('restart').onclick = async () => {
   Tone.Transport.start();
   setPlaying(true);
 };
-
-$('style').oninput = (e) => setStyle(Number(e.target.value));   // affects notes from now on
 
 $('clear').onclick = () => { if (fluid) fluid.clear(); };   // strokes in progress keep painting
 
