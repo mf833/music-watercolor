@@ -23,12 +23,12 @@ const COLOR_CONFIG = {
 
 const PAINT_CONFIG = {
   // Strokes
-  strokeLength: 0.22,    // a normal note's stroke, as a fraction of the canvas width (held notes go longer)
+  strokeLength: 0.32,    // a normal note's stroke, as a fraction of the canvas width (held notes go longer)
   curviness: 0.7,        // 0 = straight sweeps, 1 = strong arcs and S-curves
   strokeWidth: 0.045,    // a loud note's ribbon width, as a fraction of the canvas height
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
-  flowSpeed: 0.25,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.25 = calm
+  flowSpeed: 0.35,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.35 = calm
   flow: 70,              // how strongly a stroke drags the water along its path
   flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
