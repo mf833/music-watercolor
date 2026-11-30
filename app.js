@@ -616,6 +616,16 @@ $('mode').onclick = () => {
   $('mode').textContent = `Mode: ${mode}`;
 };
 
+function toggleTimeline() {
+  const hidden = document.body.classList.toggle('no-timeline');
+  $('timeline-toggle').textContent = hidden ? 'Show timeline' : 'Hide timeline';
+  if (!hidden) drawTimeline();   // resizes while hidden drew at zero width
+}
+$('timeline-toggle').onclick = toggleTimeline;
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) toggleTimeline();
+});
+
 $('file').onchange = async (e) => {
   const file = e.target.files[0];
   if (file) loadSong(await file.arrayBuffer(), file.name);

@@ -49,6 +49,11 @@ button:disabled { opacity: 0.4; cursor: default; }
   background: #000;
 }
 
+/* Timeline hidden: the canvas fills the rest of the window */
+body.no-timeline { height: 100vh; display: flex; flex-direction: column; }
+body.no-timeline #paint { flex: 1; min-height: 0; max-height: none; }
+body.no-timeline #timeline { display: none; }
+
 #timeline {
   position: relative;
   margin: 0 16px 16px;
