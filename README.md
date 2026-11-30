@@ -51,8 +51,12 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 | Duration | Stroke length and sweep time. A held note's stroke unfolds over the whole note. Short notes get a minimum sweep (about 1.7–2.8 s at the default `flowSpeed`; loud notes sweep faster), so they're a swoosh, never a dot. The brush eases in and out, so it starts and settles gently. Held notes go further, up to 2.5× `strokeLength`. |
 
 Where a stroke goes:
-- **Each pitch has a home.** Low notes start on the left, high notes on the
-  right; each note number has its own fixed height and curve shape.
+- **Each pitch has a home.** Left to right follows pitch, fitted to each
+  song: its lowest note (drums excluded) starts 10% of the way across and
+  its highest 90%, evenly in between. A song spanning under 2 octaves is
+  centred and spread over less width (50% for a single pitch, 65% for one
+  octave), so it isn't over-stretched. Each note number also has its own
+  fixed height and curve shape.
 - **Direction comes from the pitch class.** C points right and each semitone
   turns the stroke 30° further.
 - **Repeats layer up.** A repeated note paints over the same stroke, so

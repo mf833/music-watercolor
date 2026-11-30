@@ -138,13 +138,29 @@ function randn(rng) {
   return (rng() + rng() + rng() - 1.5) / 1.5;
 }
 
+// Left-to-right position as a fraction of the canvas width, fitted to the
+// song's own pitch range (lo..hi MIDI notes): lowest -> 10%, highest -> 90%.
+// A range under 2 octaves is centred and spread over less width (at least
+// 50%), so a narrow melody isn't over-stretched.
+function pitchX(midi, lo, hi) {
+  const range = hi - lo;
+  if (range <= 0) return 0.5;
+  const span = range >= 24 ? 0.8 : 0.5 + 0.3 * (range / 24);
+  return 0.5 + span * (clamp((midi - lo) / range, 0, 1) - 0.5);
+}
+const near = (a, b) => Math.abs(a - b) < 1e-9;
+console.assert(near(pitchX(40, 40, 80), 0.1) && near(pitchX(80, 40, 80), 0.9), 'song range fills 10%..90%');
+console.assert(near(pitchX(60, 60, 72), 0.175) && near(pitchX(72, 60, 72), 0.825), 'one octave: centred, 65% wide');
+console.assert(pitchX(60, 60, 60) === 0.5, 'a single pitch sits in the middle');
+
 // Where and how a pitch paints, the same every time: low notes on the left,
-// high on the right; direction from the pitch class (C points right, each
-// semitone turns 30°); height and curve shape fixed per note number.
-function pitchStroke(midi) {
+// high on the right (fitted to the song's range, lo..hi); direction from the
+// pitch class (C points right, each semitone turns 30°); height and curve
+// shape fixed per note number.
+function pitchStroke(midi, lo = 21, hi = 108) {
   const rng = seeded(midi * 7919 + 17);
   return {
-    x: (0.15 + 0.7 * clamp((midi - 21) / 87, 0, 1)) * ASPECT,
+    x: pitchX(midi, lo, hi) * ASPECT,
     y: 0.15 + 0.7 * rng(),
     angle: ((midi % 12) / 12) * Math.PI * 2,
     turn: (rng() * 2 - 1),   // -1..1, scaled by curviness
@@ -202,7 +218,7 @@ function addNote(note, track) {
   // Each pitch has a home stroke, so repeated notes layer in one place and
   // build up deeper colour. A tiny wobble, seeded by pitch and time, keeps it
   // hand-painted while every replay comes out identical.
-  const home = pitchStroke(note.midi);
+  const home = pitchStroke(note.midi, song.lo, song.hi);
   const wobble = seeded(note.midi * 7919 + Math.round(note.time * 1000) * 31);
   const x = clamp(home.x + randn(wobble) * 0.012, MARGIN, ASPECT - MARGIN);
   const y = clamp(home.y + randn(wobble) * 0.012, MARGIN, 1 - MARGIN);
@@ -392,7 +408,11 @@ async function loadSong(arrayBuffer, title) {
     return;
   }
 
-  const thisSong = song = { duration: midi.duration, tracks };
+  // The song's pitch range (drums excluded), so x fills the canvas for this song.
+  const pitched = tracks.filter((t) => !t.isDrum).flatMap((t) => t.notes.map((n) => n.midi));
+  const lo = pitched.length ? pitched.reduce((a, b) => Math.min(a, b)) : 21;   // reduce: big songs overflow Math.min(...)
+  const hi = pitched.length ? pitched.reduce((a, b) => Math.max(a, b)) : 108;
+  const thisSong = song = { duration: midi.duration, tracks, lo, hi };
   buildTimeline();
   playBtn.disabled = true;
   $('restart').disabled = true;
