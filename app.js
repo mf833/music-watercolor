@@ -286,8 +286,8 @@ function isAudible(track) {
   return anySolo ? track.solo : !track.mute;
 }
 
+// The fallback sound: a simple synth (also used for drums).
 function makeSynth(isDrum) {
-  // shortcut: one simple synth sound per track (no General MIDI instruments); swap in Tone.Sampler for real sounds.
   const synth = isDrum
     ? new Tone.PolySynth(Tone.MembraneSynth)
     : new Tone.PolySynth(Tone.Synth, {
@@ -298,16 +298,72 @@ function makeSynth(isDrum) {
   return synth.toDestination();
 }
 
+// Real instruments: sampled General MIDI sounds from the free FluidR3_GM
+// soundfont (midi-js-soundfonts), one folder per program number.
+const SOUNDFONT_URL = 'https://gleitz.github.io/midi-js-soundfonts/FluidR3_GM/';
+const GM_NAMES = [
+  'acoustic_grand_piano', 'bright_acoustic_piano', 'electric_grand_piano', 'honkytonk_piano', 'electric_piano_1', 'electric_piano_2', 'harpsichord', 'clavinet',
+  'celesta', 'glockenspiel', 'music_box', 'vibraphone', 'marimba', 'xylophone', 'tubular_bells', 'dulcimer',
+  'drawbar_organ', 'percussive_organ', 'rock_organ', 'church_organ', 'reed_organ', 'accordion', 'harmonica', 'tango_accordion',
+  'acoustic_guitar_nylon', 'acoustic_guitar_steel', 'electric_guitar_jazz', 'electric_guitar_clean', 'electric_guitar_muted', 'overdriven_guitar', 'distortion_guitar', 'guitar_harmonics',
+  'acoustic_bass', 'electric_bass_finger', 'electric_bass_pick', 'fretless_bass', 'slap_bass_1', 'slap_bass_2', 'synth_bass_1', 'synth_bass_2',
+  'violin', 'viola', 'cello', 'contrabass', 'tremolo_strings', 'pizzicato_strings', 'orchestral_harp', 'timpani',
+  'string_ensemble_1', 'string_ensemble_2', 'synth_strings_1', 'synth_strings_2', 'choir_aahs', 'voice_oohs', 'synth_choir', 'orchestra_hit',
+  'trumpet', 'trombone', 'tuba', 'muted_trumpet', 'french_horn', 'brass_section', 'synth_brass_1', 'synth_brass_2',
+  'soprano_sax', 'alto_sax', 'tenor_sax', 'baritone_sax', 'oboe', 'english_horn', 'bassoon', 'clarinet',
+  'piccolo', 'flute', 'recorder', 'pan_flute', 'blown_bottle', 'shakuhachi', 'whistle', 'ocarina',
+  'lead_1_square', 'lead_2_sawtooth', 'lead_3_calliope', 'lead_4_chiff', 'lead_5_charang', 'lead_6_voice', 'lead_7_fifths', 'lead_8_bass__lead',
+  'pad_1_new_age', 'pad_2_warm', 'pad_3_polysynth', 'pad_4_choir', 'pad_5_bowed', 'pad_6_metallic', 'pad_7_halo', 'pad_8_sweep',
+  'fx_1_rain', 'fx_2_soundtrack', 'fx_3_crystal', 'fx_4_atmosphere', 'fx_5_brightness', 'fx_6_goblins', 'fx_7_echoes', 'fx_8_scifi',
+  'sitar', 'banjo', 'shamisen', 'koto', 'kalimba', 'bagpipe', 'fiddle', 'shanai',
+  'tinkle_bell', 'agogo', 'steel_drums', 'woodblock', 'taiko_drum', 'melodic_tom', 'synth_drum', 'reverse_cymbal',
+  'guitar_fret_noise', 'breath_noise', 'seashore', 'bird_tweet', 'telephone_ring', 'helicopter', 'applause', 'gunshot',
+];
+console.assert(GM_NAMES.length === 128, '128 General MIDI programs');
+
+// Load the sampled instrument for a track's program, sampling only the
+// octaves the track plays (every 3 semitones; Tone.Sampler repitches between).
+// Resolves to the fallback synth if anything fails or takes too long.
+// shortcut: drums stay on the synth (this soundfont set has no GM drum kit); add a drum sampler if songs need it.
+function loadInstrument(track) {
+  if (track.isDrum) return Promise.resolve({ synth: makeSynth(true), real: true });
+  const octaves = track.notes.map((n) => Math.floor(n.midi / 12) - 1);
+  const lo = clamp(Math.min(...octaves), 1, 7), hi = clamp(Math.max(...octaves), 1, 7);
+  const urls = {};
+  for (let o = lo; o <= hi; o++) {
+    for (const [key, file] of [['C', 'C'], ['D#', 'Eb'], ['F#', 'Gb'], ['A', 'A']]) urls[key + o] = `${file}${o}.mp3`;
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const fallback = (err) => {
+      if (settled) return;
+      settled = true;
+      console.warn(`Couldn't load ${GM_NAMES[track.program]}; using the synth instead.`, err);
+      sampler.dispose();
+      resolve({ synth: makeSynth(false), real: false });
+    };
+    const sampler = new Tone.Sampler({
+      urls,
+      baseUrl: `${SOUNDFONT_URL}${GM_NAMES[track.program]}-mp3/`,
+      release: 1,
+      onload: () => { if (!settled) { settled = true; resolve({ synth: sampler.toDestination(), real: true }); } },
+      onerror: fallback,
+    });
+    sampler.volume.value = -8;
+    setTimeout(() => fallback(new Error('timed out')), 20000);
+  });
+}
+
 function unloadSong() {
   if (!song) return;
   Tone.Transport.stop();
   Tone.Transport.cancel();
-  for (const t of song.tracks) { t.part.dispose(); t.synth.dispose(); }
+  for (const t of song.tracks) { t.part?.dispose(); t.synth?.dispose(); }   // may still be loading
   song = null;
   resetPaint();
 }
 
-function loadSong(arrayBuffer, title) {
+async function loadSong(arrayBuffer, title) {
   let midi;
   try {
     midi = new Midi(arrayBuffer);
@@ -328,7 +384,7 @@ function loadSong(arrayBuffer, title) {
       const notes = t.notes.map((n) => ({
         time: n.time, midi: n.midi, duration: n.duration, velocity: n.velocity,
       }));
-      return { name: t.name || `Track ${i + 1}`, isDrum, notes, mute: false, solo: false };
+      return { name: t.name || `Track ${i + 1}`, isDrum, program: t.instrument.number, notes, mute: false, solo: false };
     });
 
   if (tracks.length === 0) {
@@ -336,10 +392,20 @@ function loadSong(arrayBuffer, title) {
     return;
   }
 
-  song = { duration: midi.duration, tracks };
+  const thisSong = song = { duration: midi.duration, tracks };
+  buildTimeline();
+  playBtn.disabled = true;
+  $('restart').disabled = true;
+  $('status').textContent = `${title} — loading instruments…`;
 
-  for (const track of tracks) {
-    track.synth = makeSynth(track.isDrum);
+  const loaded = await Promise.all(tracks.map(loadInstrument));
+  if (song !== thisSong) {   // another song was loaded meanwhile
+    for (const l of loaded) l.synth.dispose();
+    return;
+  }
+
+  for (const [k, track] of tracks.entries()) {
+    track.synth = loaded[k].synth;
     // Tone.Part calls this a moment before each note is due (in seconds).
     track.part = new Tone.Part((time, note) => {
       if (!isAudible(track)) return;
@@ -349,15 +415,16 @@ function loadSong(arrayBuffer, title) {
     }, track.notes).start(0);
   }
 
-  buildTimeline();
   setPlaying(false);
   playBtn.disabled = false;
   $('restart').disabled = false;
-  $('status').textContent = `${title} — ${tracks.length} track(s), ${Math.round(song.duration)}s`;
+  const fellBack = loaded.filter((l) => !l.real).length;
+  $('status').textContent = `${title} — ${tracks.length} track(s), ${Math.round(song.duration)}s`
+    + (fellBack ? ` (${fellBack} instrument(s) unavailable, using synth)` : '');
 }
 
 function releaseAll() {
-  if (song) for (const t of song.tracks) t.synth.releaseAll();
+  if (song) for (const t of song.tracks) t.synth?.releaseAll();
 }
 
 function setPlaying(on) {

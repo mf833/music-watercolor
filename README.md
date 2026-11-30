@@ -142,7 +142,14 @@ All paths in the code are relative, so the site works under the `/music-watercol
 
 ## Phase 1 limits
 
-- Each track uses one simple synth sound, not real General MIDI instruments.
+- Each track plays its own General MIDI instrument (read from the file's
+  program number), using sampled sounds from the free FluidR3_GM soundfont
+  ([midi-js-soundfonts](https://github.com/gleitz/midi-js-soundfonts)),
+  loaded from the web when a song opens. Only the instruments and octaves a
+  song uses are loaded, while the status shows "loading instruments…". If a
+  sound fails to load (or takes over 20 s), that track falls back to the
+  simple synth and the status says so. Drum tracks always use the synth,
+  because this soundfont set has no drum kit.
 - Very dense MIDI files (many tracks, fast notes) will fill the page quickly
   at the default settings. Lower `strokeLength` or `fadeSeconds` for those.
 - The timeline always fits the whole song to the window width (no zoom or scroll).
