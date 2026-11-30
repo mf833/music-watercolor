@@ -26,7 +26,7 @@ const PAINT_CONFIG = {
   curviness: 0.7,        // 0 = straight sweeps, 1 = strong arcs and S-curves
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
-  flowSpeed: 0.35,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.35 = calm
+  flowSpeed: 0.12,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.12 = very calm
   flow: 70,              // how strongly a stroke drags the water along its path
   flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)

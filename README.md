@@ -48,7 +48,7 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 | Pitch class (note number mod 12: C, C#, D, …) | Hue. 12 hues, 30° apart around the color wheel. C is red (0°), E is green (120°), G# is blue (240°). Edit the `hues` array to choose your own. |
 | Octave | Lightness. Low notes are dark (`lightness.min`) and high notes are light (`lightness.max`), blended between `lowOctave` and `highOctave`. |
 | Velocity (how hard the note is played) | Saturation, stroke width, amount of pigment and how strongly the stroke drags the water. Loud notes give wide, deep strokes; quiet notes give thin, pale ones. |
-| Duration | Stroke length and sweep time. A held note's stroke unfolds over the whole note. Short notes get a minimum sweep (about 1.2–2 s at the Clarity end, 1.4–2.4 s at the middle; loud notes sweep faster), so they're a swoosh, never a dot. The brush eases in and out, so it starts and settles gently. Held notes go further, up to 2.5× the normal length. |
+| Duration | Stroke length and sweep time. A held note's stroke unfolds over the whole note. Short notes get a minimum sweep (about 3.3–5.8 s at the Clarity end, 4–7 s at the middle; loud notes sweep faster), so they're a swoosh, never a dot. The brush eases in and out, so it starts and settles gently. Held notes go further, up to 2.5× the normal length. |
 
 Where a stroke goes:
 - **Each pitch has a home.** Low notes start on the left, high notes on the
@@ -95,7 +95,7 @@ generous (long, wet, busy strokes), so mostly you'll be turning things down.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `PAINT_CONFIG.flowSpeed` | 0.35 | Master speed for all motion: how fast strokes unfold, how hard they push the water, the random currents and the drift. It works like slow motion, so loud-vs-quiet and busy-vs-calm keep their proportions. Fade still runs in real time. 1 is the old, fast speed. |
+| `PAINT_CONFIG.flowSpeed` | 0.12 | Master speed for all motion: how fast strokes unfold, how hard they push the water, the random currents and the drift. It works like slow motion, so loud-vs-quiet and busy-vs-calm keep their proportions. Fade still runs in real time. 1 is the old, fast speed. |
 | Clarity ↔ Flow slider | middle | Blends `STYLE_PRESETS.clarity` (strokes 32% of the width, 4.5% of the height wide, swirl 6: separate, readable strokes) with `STYLE_PRESETS.flow` (45% long, 3% wide, swirl 25: curling tendrils). Longer strokes sweep proportionally longer, so the brush pace stays the same. Changes apply to notes from then on. Edit `STYLE_PRESETS` to change either end. |
 | `PAINT_CONFIG.curviness` | 0.7 | 0 gives straight sweeps; 1 gives strong arcs and S-curves. |
 | `PAINT_CONFIG.flowNoise` | 12 | Random currents that make strokes drift and feather. 0 is still water; 30+ is choppy. |
