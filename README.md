@@ -52,8 +52,11 @@ All of it lives in `COLOR_CONFIG` at the top of `app.js`:
 
 Where a stroke goes:
 - **Each pitch has a home.** Left to right follows pitch, fitted to each
-  song: its lowest note (drums excluded) starts 10% of the way across and
-  its highest 90%, evenly in between. A song spanning under 2 octaves is
+  song: its low end starts 10% of the way across and its high end 90%,
+  evenly in between. The ends are the 2nd and 98th percentile of the song's
+  notes, so a few stray notes can't stretch the map (notes past them clamp
+  to the edges). Drums and General MIDI sound effects (programs 120–127,
+  such as Bird Tweet) are left out. A song spanning under 2 octaves is
   centred and spread over less width (50% for a single pitch, 65% for one
   octave), so it isn't over-stretched. Each note number also has its own
   fixed height and curve shape.

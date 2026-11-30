@@ -153,6 +153,12 @@ console.assert(near(pitchX(40, 40, 80), 0.1) && near(pitchX(80, 40, 80), 0.9), '
 console.assert(near(pitchX(60, 60, 72), 0.175) && near(pitchX(72, 60, 72), 0.825), 'one octave: centred, 65% wide');
 console.assert(pitchX(60, 60, 60) === 0.5, 'a single pitch sits in the middle');
 
+// The value p (0..1) of the way through a sorted list (nearest rank).
+function percentile(sorted, p) {
+  return sorted[Math.round(p * (sorted.length - 1))];
+}
+console.assert(percentile([0, ...Array(98).fill(50), 90], 0.02) === 50, 'one stray low note is ignored');
+
 // Where and how a pitch paints, the same every time: low notes on the left,
 // high on the right (fitted to the song's range, lo..hi); direction from the
 // pitch class (C points right, each semitone turns 30°); height and curve
@@ -408,10 +414,14 @@ async function loadSong(arrayBuffer, title) {
     return;
   }
 
-  // The song's pitch range (drums excluded), so x fills the canvas for this song.
-  const pitched = tracks.filter((t) => !t.isDrum).flatMap((t) => t.notes.map((n) => n.midi));
-  const lo = pitched.length ? pitched.reduce((a, b) => Math.min(a, b)) : 21;   // reduce: big songs overflow Math.min(...)
-  const hi = pitched.length ? pitched.reduce((a, b) => Math.max(a, b)) : 108;
+  // The song's pitch range, so x fills the canvas for this song. Drums and GM
+  // sound effects (programs 120–127, e.g. Bird Tweet) aren't melodic, so they're
+  // left out, and the 2nd–98th percentile is used so a few stray notes can't
+  // stretch the map. Notes outside it clamp to the edges.
+  const pitched = tracks.filter((t) => !t.isDrum && t.program < 120)
+    .flatMap((t) => t.notes.map((n) => n.midi)).sort((a, b) => a - b);
+  const lo = pitched.length ? percentile(pitched, 0.02) : 21;
+  const hi = pitched.length ? percentile(pitched, 0.98) : 108;
   const thisSong = song = { duration: midi.duration, tracks, lo, hi };
   buildTimeline();
   playBtn.disabled = true;
