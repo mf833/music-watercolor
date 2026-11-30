@@ -28,7 +28,7 @@ const PAINT_CONFIG = {
   strokeWidth: 0.045,    // a loud note's ribbon width, as a fraction of the canvas height
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
-  flowSpeed: 0.18,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.18 = calm
+  flowSpeed: 0.25,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.25 = calm
   flow: 70,              // how strongly a stroke drags the water along its path
   flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
