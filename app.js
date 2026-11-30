@@ -26,7 +26,7 @@ const PAINT_CONFIG = {
   curviness: 0.7,        // 0 = straight sweeps, 1 = strong arcs and S-curves
   pigment: 2.5,          // how much pigment a loud note lays down
   // Water
-  flowSpeed: 0.12,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.12 = very calm
+  flowSpeed: 0.08,       // master speed for ALL motion (strokes, push, currents, drift). 1 = fast, 0.08 = very calm
   flow: 70,              // how strongly a stroke drags the water along its path
   flowPersistence: 4,    // how long the water keeps moving after being stirred (seconds at flowSpeed 1; slower flowSpeed stretches it)
   flowNoise: 12,         // gentle random currents that make strokes drift and feather (0 = off)
@@ -44,8 +44,8 @@ const PAINT_CONFIG = {
 //   strokeWidth:  a loud note's ribbon width, as a fraction of the canvas height
 //   swirl:        how strongly the water curls (high values give tendrils and mushroom shapes)
 const STYLE_PRESETS = {
-  clarity: { strokeLength: 0.32, strokeWidth: 0.045, swirl: 6 },   // separate, readable strokes
-  flow:    { strokeLength: 0.45, strokeWidth: 0.03,  swirl: 25 },  // curling tendrils (swirl 25 = the first fluid version)
+  clarity: { strokeLength: 0.16, strokeWidth: 0.045, swirl: 6 },   // separate, readable strokes
+  flow:    { strokeLength: 0.22, strokeWidth: 0.03,  swirl: 25 },  // curling tendrils (swirl 25 = the first fluid version)
 };
 function setStyle(t) {
   const { clarity: a, flow: b } = STYLE_PRESETS;
