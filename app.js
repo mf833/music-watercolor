@@ -121,6 +121,7 @@ const MAX_SWEEP = 10;    // seconds: the longest sweep, for very long held notes
 const MARGIN = 0.06;     // keep paths this far from the canvas edges
 
 let active = [];   // strokes being drawn right now (or about to start)
+let lastByNote = new Map();   // MIDI note -> its latest stroke's end { x, y, angle, visibleUntil }, for repeats
 
 // Seeded random numbers (mulberry32): the same seed always gives the same
 // sequence, so the same song always paints the same picture.
@@ -221,25 +222,37 @@ function addNote(note, track) {
   // Longer notes get longer strokes (up to 2.5x), but every stroke is a clear sweep.
   const length = ASPECT * P.strokeLength * clamp(1 + 0.8 * (note.duration - 0.25), 1, 2.5);
 
-  // Each pitch has a home stroke, so repeated notes layer in one place and
-  // build up deeper colour. A tiny wobble, seeded by pitch and time, keeps it
-  // hand-painted while every replay comes out identical.
+  // Each pitch has a home stroke. If the same note repeats while its last
+  // stroke is still visible, the new stroke carries on from where that one
+  // ended, in the direction it was heading, so repeats shoot outward in a
+  // growing line instead of stacking. A tiny wobble, seeded by pitch and
+  // time, keeps it hand-painted while every replay comes out identical.
   const home = pitchStroke(note.midi, song.lo, song.hi);
   const wobble = seeded(note.midi * 7919 + Math.round(note.time * 1000) * 31);
-  const x = clamp(home.x + randn(wobble) * 0.012, MARGIN, ASPECT - MARGIN);
-  const y = clamp(home.y + randn(wobble) * 0.012, MARGIN, 1 - MARGIN);
-  const angle = home.angle + randn(wobble) * 0.12;
+  const prev = lastByNote.get(note.midi);
+  const repeat = prev && note.time < prev.visibleUntil;
+  const from = repeat ? prev : home;
+  const x = clamp(from.x + randn(wobble) * 0.012, MARGIN, ASPECT - MARGIN);
+  const y = clamp(from.y + randn(wobble) * 0.012, MARGIN, 1 - MARGIN);
+  const angle = from.angle + randn(wobble) * 0.12;
   const turn = P.curviness * Math.PI * (home.turn + randn(wobble) * 0.05);
   const path = makePath(x, y, angle, length, turn, home.sCurve);
+  const sweep = clamp(note.duration, (MIN_SWEEP / PAINT_CONFIG.flowSpeed) * (1.4 - 0.6 * v), MAX_SWEEP);
+  const end = path[path.length - 1];
+  lastByNote.set(note.midi, {
+    x: end.x, y: end.y, angle: Math.atan2(end.ty, end.tx),
+    visibleUntil: note.time + sweep + COLOR_CONFIG.fadeSeconds,   // the end is painted last, then fades
+  });
 
   active.push({
     start: note.time,
     // A held note unfolds over its whole duration. Short notes get a minimum
     // sweep, scaled by flowSpeed, and loud ones sweep faster than quiet ones.
-    sweep: clamp(note.duration, (MIN_SWEEP / PAINT_CONFIG.flowSpeed) * (1.4 - 0.6 * v), MAX_SWEEP),
+    sweep,
     path,
     length,
     done: 0,                                     // how far along the path we've painted (0..1)
+    velocity: v,
     rgb: hslToRgb(noteColor(note.midi, v)),
     width: P.strokeWidth * (0.5 + 0.5 * v),      // loud = wider
     amount: P.pigment * (0.4 + 0.6 * v),         // loud = more pigment
@@ -270,7 +283,10 @@ function paintNotes(now) {
       // Push softer near the walls, so the brush turns around gently instead of slamming into them.
       const edge = Math.min(p.x, ASPECT - p.x, p.y, 1 - p.y);
       const wallEase = clamp((edge - MARGIN) / 0.12, 0.25, 1);
-      const a = s.amount * share, f = s.flow * share * easeOut * easeOut * wallEase;
+      // Loud notes kick off harder (up to 1.5× at the start, easing back over the
+      // first 30%), so a burst of loud notes sprays outward.
+      const kick = 1 + 0.5 * s.velocity * clamp(1 - uk / 0.3, 0, 1);
+      const a = s.amount * share, f = s.flow * share * easeOut * easeOut * wallEase * kick;
       fluid.splat(p.x / ASPECT, p.y, p.tx * f, p.ty * f, [s.rgb[0] * a, s.rgb[1] * a, s.rgb[2] * a, a], sigma * sigma);
     }
     s.done = u;
@@ -280,6 +296,7 @@ function paintNotes(now) {
 
 function resetPaint() {
   active = [];
+  lastByNote = new Map();
   if (fluid) fluid.clear();
 }
 
@@ -591,7 +608,7 @@ $('restart').onclick = async () => {
   setPlaying(true);
 };
 
-$('clear').onclick = () => { if (fluid) fluid.clear(); };   // strokes in progress keep painting
+$('clear').onclick = () => { lastByNote = new Map(); if (fluid) fluid.clear(); };   // strokes in progress keep painting; repeats start fresh
 
 // The canvas is redrawn every frame, so switching modes re-renders the current paint.
 $('mode').onclick = () => {

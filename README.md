@@ -62,8 +62,13 @@ Where a stroke goes:
   fixed height and curve shape.
 - **Direction comes from the pitch class.** C points right and each semitone
   turns the stroke 30° further.
-- **Repeats layer up.** A repeated note paints over the same stroke, so
-  repetition builds deeper color in one place.
+- **Repeats shoot outward.** If a note repeats while its last stroke is
+  still visible, the new stroke starts where that one ended and carries on
+  in the same direction, so repeated notes grow into a line instead of
+  stacking in one spot. Once a note's last stroke has faded, it starts from
+  its home again.
+- **Loud notes kick harder.** A loud note's push starts at up to 1.5× and
+  eases back over the first 30% of the stroke, so bursts spray outward.
 - **Same song, same painting.** A tiny wobble (seeded by pitch and time)
   keeps it hand-painted, but there's no true randomness, so every replay
   lays down the same strokes.
