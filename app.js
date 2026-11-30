@@ -9,6 +9,11 @@ const COLOR_CONFIG = {
   // Hue (0–360°) for each pitch class, starting at C. Default: 30° steps round the wheel.
   //       C    C#   D    D#   E     F     F#    G     G#    A     A#    B
   hues: [  0,   30,  60,  90,  120,  150,  180,  210,  240,  270,  300,  330],
+  // "Scriabin" colour mode: his colour key, round the circle of fifths. sat/light scale the usual rules.
+  //            C    C#   D    D#   E    F    F#   G    G#   A    A#   B
+  scriabinHues: [0, 270,  55,  20, 195, 355, 235,  30, 285, 120, 335, 220],
+  scriabinSat:  { 3: 0.45, 8: 0.7 },   // D# flesh (low), G# lilac (softer)
+  scriabinLight: { 5: 0.8 },           // F deep red (darker)
   saturation: 80,        // % at full velocity (quiet notes get less)
   lightness: {
     min: 30,             // % for the lowest octave
@@ -41,16 +46,21 @@ const PAINT_CONFIG = {
   strength: 1.6,         // overall paint strength on screen
 };
 
+let colorMode = 'chromatic';   // or 'scriabin'
+
 // MIDI note number (0–127) + velocity (0–1)  ->  { h, s, l }
-function noteColor(midi, velocity = 1) {
+function noteColor(midi, velocity = 1, palette = colorMode) {
   const pitchClass = midi % 12;                 // 0 = C, 1 = C#, … 11 = B
   const octave = Math.floor(midi / 12) - 1;     // MIDI 60 = C4
   const L = COLOR_CONFIG.lightness;
   const t = clamp((octave - L.lowOctave) / (L.highOctave - L.lowOctave), 0, 1);
+  const sc = palette === 'scriabin';
   return {
-    h: COLOR_CONFIG.hues[pitchClass],
-    s: COLOR_CONFIG.saturation * (0.35 + 0.65 * velocity),  // loud = richer color
-    l: L.min + t * (L.max - L.min),                          // higher = lighter
+    h: (sc ? COLOR_CONFIG.scriabinHues : COLOR_CONFIG.hues)[pitchClass],
+    s: COLOR_CONFIG.saturation * (0.35 + 0.65 * velocity)   // loud = richer color
+      * (sc ? COLOR_CONFIG.scriabinSat[pitchClass] ?? 1 : 1),
+    l: (L.min + t * (L.max - L.min))                         // higher = lighter
+      * (sc ? COLOR_CONFIG.scriabinLight[pitchClass] ?? 1 : 1),
   };
 }
 
@@ -75,6 +85,8 @@ function clamp(x, lo, hi) { return Math.min(hi, Math.max(lo, x)); }
 console.assert(noteColor(60).h === 0 && noteColor(69).h === 270, 'pitch class -> hue');
 console.assert(noteColor(36).l < noteColor(84).l, 'higher octave -> lighter');
 console.assert(noteColor(60, 0.2).s < noteColor(60, 1).s, 'quieter -> less saturated');
+console.assert(noteColor(67, 1, 'scriabin').h === 30 && noteColor(61, 1, 'scriabin').h === 270, 'scriabin hues');
+console.assert(noteColor(65, 1, 'scriabin').l < noteColor(65).l, 'scriabin F is darker');
 console.assert(hslToRgb({ h: 240, s: 100, l: 50 }).join() === '0,0,1', 'hsl -> rgb');
 
 // ---------------------------------------------------------------------------
@@ -622,8 +634,19 @@ function toggleTimeline() {
   if (!hidden) drawTimeline();   // resizes while hidden drew at zero width
 }
 $('timeline-toggle').onclick = toggleTimeline;
+// Only notes painted after the switch change colour; the timeline redraws in the new colours.
+function toggleColorMode() {
+  colorMode = colorMode === 'chromatic' ? 'scriabin' : 'chromatic';
+  const name = colorMode === 'chromatic' ? 'Chromatic' : 'Scriabin';
+  $('color-mode').textContent = `Colors: ${name}`;
+  $('color-mode-label').textContent = name;
+  drawTimeline();
+}
+$('color-mode').onclick = toggleColorMode;
 document.addEventListener('keydown', (e) => {
-  if ((e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) toggleTimeline();
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key === 'h' || e.key === 'H') toggleTimeline();
+  if (e.key === 'c' || e.key === 'C') toggleColorMode();
 });
 
 $('file').onchange = async (e) => {

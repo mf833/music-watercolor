@@ -59,6 +59,16 @@ body.no-timeline #timeline { display: none; }
   margin: 0 16px 16px;
 }
 
+/* Current colour mode, small, in the corner just above the track rows */
+#color-mode-label {
+  position: absolute;
+  right: 0;
+  top: -18px;
+  font-size: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .row {
   display: flex;
   height: 44px;
