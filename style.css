@@ -35,6 +35,7 @@ button, .file {
   font: inherit;
   cursor: pointer;
 }
+.style { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 button:disabled { opacity: 0.4; cursor: default; }
 .file input { display: none; }
 .sep { width: 8px; }
